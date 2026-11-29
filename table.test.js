@@ -1,0 +1,396 @@
+// Online masa testleri (gerçek zamanlayıcılarla ama çok kısa sürelerle). Çalıştır: node --test
+const test = require('node:test');
+const assert = require('node:assert');
+const BJ = require('../public/js/engine.js');
+const { openDb, createStore } = require('../server/db.js');
+const { createOnlineManager } = require('../server/table.js');
+
+const FAST = { betMs: 3000, turnMs: 250, dealMs: 30, dealerStepMs: 15, resultMs: 120, startDelayMs: 15, graceMs: 40 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function until(fn, label, timeout = 3000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (fn()) return;
+    await sleep(5);
+  }
+  throw new Error('zaman aşımı: ' + (label || fn.toString()));
+}
+
+// Deste: kartlar verilen sırada dağıtılır. Sıra: her oyuncunun 1. kartı, krupiye 1, oyuncuların 2. kartı, krupiye 2, sonra çekilenler
+function setup(ranks, timing) {
+  const db = openDb(':memory:');
+  const store = createStore(db);
+  let id = 1;
+  const cards = ranks.map((r) => ({ rank: r, suit: '♠', id: id++ }));
+  const mgr = createOnlineManager({
+    store,
+    timing: Object.assign({}, FAST, timing || {}),
+    shoeFactory: () => BJ.stackedShoe(cards),
+    tableCount: 2,
+  });
+  const users = {};
+  const addUser = (name, chips = 1000) => {
+    const uid = store.createUser({ username: name, passSalt: 'x', passHash: 'x', chips });
+    users[name] = uid;
+    return uid;
+  };
+  const chips = (name) => store.findUserById(users[name]).chips;
+  const stats = (name) => {
+    const u = store.findUserById(users[name]);
+    return { played: u.played, won: u.won, lost: u.lost, draw: u.draw };
+  };
+  // Sahte SSE bağlantısı: yazılanları toplar
+  const connect = (name) => {
+    const handlers = {};
+    const res = {
+      writes: [],
+      write(s) {
+        this.writes.push(s);
+        return true;
+      },
+      end() {},
+      on(ev, fn) {
+        handlers[ev] = fn;
+      },
+      close() {
+        handlers.close && handlers.close();
+      },
+    };
+    mgr.subscribe(users[name], res);
+    return res;
+  };
+  const join = (name, table = 't1') => mgr.join(users[name], name, table);
+  return { mgr, store, db, addUser, chips, stats, connect, join, users };
+}
+
+const view = (t, name) => t.mgr.view(t.users[name]);
+
+test('bahis anında jetondan düşer; çifte bahis, kötü bahis, yanlış faz reddedilir', async () => {
+  const t = setup(['10', '10', '9', '7']);
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  assert.throws(() => t.mgr.bet(t.users.ali, 5), /Geçersiz bahis/);
+  assert.throws(() => t.mgr.bet(t.users.ali, 10.5), /Geçersiz bahis/);
+  assert.throws(() => t.mgr.bet(t.users.ali, 5000), /Yeterli jeton/);
+  assert.throws(() => t.mgr.act(t.users.ali, 'hit'), /Sıra sende değil/);
+  t.mgr.bet(t.users.ali, 100);
+  assert.strictEqual(t.chips('ali'), 900);
+  assert.throws(() => t.mgr.bet(t.users.ali, 100), /zaten bahis/);
+  t.mgr.shutdown();
+});
+
+test('iki oyuncu: sırayla oynanır, ödemeler ve istatistikler doğru', async () => {
+  // ali: 10+9=19, veli: 10+6=16, krupiye: 10+7=17. veli hit -> 10 (bust)
+  const t = setup(['10', '10', '10', '9', '6', '7', '10']);
+  t.addUser('ali');
+  t.addUser('veli');
+  t.join('ali');
+  t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  t.mgr.bet(t.users.ali, 100);
+  assert.strictEqual(view(t, 'ali').phase, 'betting', 'veli bahis yapmadan başlamaz');
+  t.mgr.bet(t.users.veli, 50);
+
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  let v = view(t, 'ali');
+  assert.strictEqual(v.turnSeat, 0);
+  assert.deepStrictEqual(v.dealer[1], { id: v.dealer[1].id, hidden: true }, 'kapalı kart gizli');
+  assert.strictEqual(v.dealer[1].rank, undefined);
+  assert.strictEqual(v.seats[1].hands[0].cards.length, 2, 'diğer oyuncunun kartları görünür');
+
+  // sırası olmayan hamle yapamaz
+  assert.throws(() => t.mgr.act(t.users.veli, 'stand'), /Sıra sende değil/);
+  t.mgr.act(t.users.ali, 'stand');
+  v = view(t, 'veli');
+  assert.strictEqual(v.turnSeat, 1);
+  assert.strictEqual(v.you.actions.hit, true);
+  assert.strictEqual(view(t, 'ali').you.actions.hit, false);
+  t.mgr.act(t.users.veli, 'hit'); // bust
+
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  v = view(t, 'ali');
+  assert.strictEqual(v.dealerHidden, false);
+  assert.strictEqual(v.dealer.length, 2, 'krupiye 17 ile durdu');
+  assert.strictEqual(v.seats[0].hands[0].result, 'win');
+  assert.strictEqual(v.seats[1].hands[0].result, 'bust');
+  assert.strictEqual(t.chips('ali'), 1100); // 900 + 200
+  assert.strictEqual(t.chips('veli'), 950); // 950 + 0
+  assert.deepStrictEqual(t.stats('ali'), { played: 1, won: 1, lost: 0, draw: 0 });
+  assert.deepStrictEqual(t.stats('veli'), { played: 1, won: 0, lost: 1, draw: 0 });
+
+  // sonuç ekranından sonra yeni bahis turu başlar
+  await until(() => view(t, 'ali').phase === 'betting' && view(t, 'ali').round === 2, 'yeni tur');
+  assert.strictEqual(view(t, 'ali').seats[0].hands.length, 0);
+  t.mgr.shutdown();
+});
+
+test('süre dolunca bahis yapmayan tura katılmaz, yapan oynar', async () => {
+  const t = setup(['10', '10', '9', '7'], { betMs: 120 });
+  t.addUser('ali');
+  t.addUser('veli');
+  t.join('ali');
+  t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  const v = view(t, 'ali');
+  assert.strictEqual(v.seats[0].hands.length, 1);
+  assert.strictEqual(v.seats[1].hands.length, 0, 'veli izliyor');
+  assert.strictEqual(t.chips('veli'), 1000);
+  t.mgr.shutdown();
+});
+
+test('hamle süresi dolunca otomatik stand', async () => {
+  const t = setup(['10', '10', '9', '7'], { turnMs: 60 });
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'results', 'results (otomatik stand)');
+  const v = view(t, 'ali');
+  assert.strictEqual(v.seats[0].hands[0].result, 'win'); // 19 > 17
+  assert.strictEqual(t.chips('ali'), 1100);
+  t.mgr.shutdown();
+});
+
+test('krupiye blackjack: kimse oynamaz, blackjackli oyuncu berabere kalır', async () => {
+  // ali: 10+9=19, veli: A+K=BJ, krupiye: A+K=BJ
+  const t = setup(['10', 'A', 'A', '9', 'K', 'K']);
+  t.addUser('ali');
+  t.addUser('veli');
+  t.join('ali');
+  t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  t.mgr.bet(t.users.ali, 100);
+  t.mgr.bet(t.users.veli, 100);
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  const v = view(t, 'ali');
+  assert.strictEqual(v.seats[0].hands[0].result, 'lose');
+  assert.strictEqual(v.seats[1].hands[0].result, 'push');
+  assert.strictEqual(t.chips('ali'), 900);
+  assert.strictEqual(t.chips('veli'), 1000);
+  assert.deepStrictEqual(t.stats('veli'), { played: 1, won: 0, lost: 0, draw: 1 });
+  t.mgr.shutdown();
+});
+
+test('oyuncu blackjack: 3:2 öder, hamle sırası beklemez', async () => {
+  // ali: A+K=BJ, veli: 10+8=18, krupiye 10+7=17
+  const t = setup(['A', '10', '10', 'K', '8', '7']);
+  t.addUser('ali');
+  t.addUser('veli');
+  t.join('ali');
+  t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  t.mgr.bet(t.users.ali, 100);
+  t.mgr.bet(t.users.veli, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  assert.strictEqual(view(t, 'ali').turnSeat, 1, 'blackjackli oyuncu atlanır');
+  t.mgr.act(t.users.veli, 'stand');
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  assert.strictEqual(t.chips('ali'), 1150); // 900 + 250
+  assert.strictEqual(t.chips('veli'), 1100);
+  t.mgr.shutdown();
+});
+
+test('double: bahis katlanır, tek kart, ödeme doğru', async () => {
+  // ali: 5+6=11, krupiye 10+7=17, double -> 10 = 21
+  const t = setup(['5', '10', '6', '7', '10']);
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  assert.strictEqual(view(t, 'ali').you.actions.double, true);
+  t.mgr.act(t.users.ali, 'double');
+  assert.strictEqual(t.chips('ali'), 800);
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  assert.strictEqual(t.chips('ali'), 1200); // 800 + 400
+  assert.strictEqual(view(t, 'ali').seats[0].net, 200);
+  t.mgr.shutdown();
+});
+
+test('jetonu yetmeyen oyuncu double ve split yapamaz', async () => {
+  // ali 8+8, krupiye 10+7. ali'nin 120 jetonu var, 100 bahis -> 20 kaldı
+  const t = setup(['8', '10', '8', '7', '5', '5']);
+  t.addUser('ali', 120);
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  const a = view(t, 'ali').you.actions;
+  assert.strictEqual(a.double, false);
+  assert.strictEqual(a.split, false);
+  assert.throws(() => t.mgr.act(t.users.ali, 'split'), /yapılamaz/);
+  t.mgr.shutdown();
+});
+
+test('split: iki el, iki bahis, ikisi de ayrı ödenir', async () => {
+  // ali 8+8 -> split: 1. ele 3 (11), 2. ele 2 (10); krupiye 10+7=17
+  // hit: 1. el +10 = 21 (otomatik biter), 2. el +10 = 20 (otomatik biter değil: 20 <21) -> stand
+  const t = setup(['8', '10', '8', '7', '3', '2', '10', '10']);
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  t.mgr.act(t.users.ali, 'split');
+  assert.strictEqual(t.chips('ali'), 800);
+  assert.strictEqual(view(t, 'ali').seats[0].hands.length, 2);
+  t.mgr.act(t.users.ali, 'hit'); // 1. el 21, otomatik biter
+  t.mgr.act(t.users.ali, 'hit'); // 2. el 20
+  t.mgr.act(t.users.ali, 'stand');
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  const v = view(t, 'ali');
+  assert.strictEqual(v.seats[0].hands[0].result, 'win');
+  assert.strictEqual(v.seats[0].hands[1].result, 'win');
+  assert.strictEqual(t.chips('ali'), 1200);
+  assert.deepStrictEqual(t.stats('ali'), { played: 1, won: 1, lost: 0, draw: 0 });
+  t.mgr.shutdown();
+});
+
+test('bahis sırasında ayrılan bahsini geri alır', async () => {
+  const t = setup(['10', '10', '9', '7']);
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  assert.strictEqual(t.chips('ali'), 900);
+  t.mgr.leave(t.users.ali);
+  assert.strictEqual(t.chips('ali'), 1000);
+  assert.strictEqual(t.mgr.tableOf(t.users.ali), null);
+  assert.strictEqual(t.mgr.list()[0].players, 0);
+  t.mgr.shutdown();
+});
+
+test('tur sırasında ayrılan: eller otomatik durur, ödeme yine yapılır, koltuk boşalır', async () => {
+  // ali (ayrılacak) 10+9=19, veli 10+8=18, krupiye 10+7=17
+  const t = setup(['10', '10', '10', '9', '8', '7']);
+  t.addUser('ali');
+  t.addUser('veli');
+  t.join('ali');
+  t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  t.mgr.bet(t.users.ali, 100);
+  t.mgr.bet(t.users.veli, 100);
+  await until(() => view(t, 'veli').phase === 'playing', 'playing');
+  assert.strictEqual(view(t, 'veli').turnSeat, 0);
+  t.mgr.leave(t.users.ali); // sırası geldiğinde ayrıldı
+  assert.strictEqual(view(t, 'veli').turnSeat, 1, 'sıra veliye geçti');
+  t.mgr.act(t.users.veli, 'stand');
+  await until(() => view(t, 'veli').phase === 'results', 'results');
+  assert.strictEqual(t.chips('ali'), 1100, 'ayrılan oyuncunun kazancı yine de yatar');
+  await until(() => view(t, 'veli').phase === 'betting', 'yeni tur');
+  assert.strictEqual(view(t, 'veli').seats[0], null, 'koltuk boşaldı');
+  t.mgr.shutdown();
+});
+
+test('masa 5 kişiyle dolar, 6. kişi giremez; başka masaya geçince eskisinden çıkar', async () => {
+  const t = setup(['10', '10', '9', '7']);
+  for (let i = 1; i <= 6; i++) t.addUser('p' + i);
+  for (let i = 1; i <= 5; i++) t.join('p' + i);
+  assert.throws(() => t.join('p6'), /Masa dolu/);
+  assert.strictEqual(t.mgr.list()[0].players, 5);
+  t.mgr.join(t.users.p1, 'p1', 't2');
+  assert.strictEqual(t.mgr.tableOf(t.users.p1), 't2');
+  assert.strictEqual(t.mgr.list()[0].players, 4);
+  t.join('p6');
+  assert.strictEqual(t.mgr.list()[0].players, 5);
+  t.mgr.shutdown();
+});
+
+test('yayın (SSE) olayları gelir ve başkasının kapalı kartını sızdırmaz', async () => {
+  const t = setup(['10', '10', '9', '7']);
+  t.addUser('ali');
+  t.join('ali');
+  const res = t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  const all = res.writes.join('');
+  assert.match(all, /event: state/);
+  const states = res.writes
+    .filter((w) => w.startsWith('event: state'))
+    .map((w) => JSON.parse(w.split('data: ')[1]));
+  const last = states[states.length - 1];
+  assert.strictEqual(last.table.dealerHidden, true);
+  assert.strictEqual(last.table.dealer[1].rank, undefined);
+  // dealing/playing sırasında hiçbir yayında kapalı kartın değeri yok
+  for (const s of states) {
+    if (s.table.dealerHidden) assert.strictEqual(s.table.dealer[1] && s.table.dealer[1].rank, undefined);
+  }
+  t.mgr.shutdown();
+});
+
+// ---------- Bahis emaneti (sunucu yeniden başlarsa iade) ----------
+
+test('emanet: tur ortasında sunucu kapanırsa bahisler (double dahil) iade edilir, iki kez iade edilmez', async () => {
+  // ali 5+6=11 (double yapacak), veli 10+8, krupiye 10+7
+  const t = setup(['5', '10', '10', '6', '8', '7', '10']);
+  t.addUser('ali');
+  t.addUser('veli');
+  t.join('ali');
+  t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  t.mgr.bet(t.users.ali, 100);
+  t.mgr.bet(t.users.veli, 50);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  t.mgr.act(t.users.ali, 'double');
+  assert.strictEqual(t.chips('ali'), 800, 'bahis + double düşüldü');
+  assert.strictEqual(t.chips('veli'), 950);
+
+  // "Sunucu çöktü": masalar bellekten gitti, veritabanı kaldı
+  t.mgr.shutdown();
+  assert.strictEqual(t.store.refundAllEscrow(), 2);
+  assert.strictEqual(t.chips('ali'), 1000);
+  assert.strictEqual(t.chips('veli'), 1000);
+  assert.strictEqual(t.store.refundAllEscrow(), 0, 'ikinci açılışta tekrar iade yok');
+  assert.strictEqual(t.chips('ali'), 1000);
+  assert.deepStrictEqual(t.stats('ali'), { played: 0, won: 0, lost: 0, draw: 0 }, 'yarım tur istatistiğe yazılmaz');
+});
+
+test('emanet: sonuçlanan turdan sonra emanet kalmaz, kazanç bir kez yatar', async () => {
+  const t = setup(['10', '10', '9', '7']);
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  t.mgr.act(t.users.ali, 'stand');
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  assert.strictEqual(t.chips('ali'), 1100);
+  t.mgr.shutdown();
+  assert.strictEqual(t.store.refundAllEscrow(), 0);
+  assert.strictEqual(t.chips('ali'), 1100, 'tamamlanmış tur yüzünden fazladan iade olmaz');
+});
+
+test('emanet: bahis aşamasında masadan ayrılan bahsini geri alır, emanet temizlenir', async () => {
+  const t = setup(['10', '10', '9', '7']);
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  assert.strictEqual(t.chips('ali'), 900);
+  t.mgr.leave(t.users.ali);
+  assert.strictEqual(t.chips('ali'), 1000);
+  assert.strictEqual(t.store.refundAllEscrow(), 0, 'emanet zaten temizlendi, çifte iade yok');
+  assert.strictEqual(t.chips('ali'), 1000);
+  t.mgr.shutdown();
+});
+
+test('emanet: bahis aşamasında (tur başlamadan) sunucu kapanırsa da iade edilir', async () => {
+  const t = setup(['10', '10', '9', '7']);
+  t.addUser('ali');
+  t.join('ali');
+  t.connect('ali');
+  t.mgr.bet(t.users.ali, 100);
+  t.mgr.shutdown();
+  assert.strictEqual(t.store.refundAllEscrow(), 1);
+  assert.strictEqual(t.chips('ali'), 1000);
+});
