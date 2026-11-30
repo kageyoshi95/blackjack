@@ -27,6 +27,8 @@ Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karş
 - **Online masalar:** 4 masa, her masada 5 koltuk. Herkes aynı krupiyeye karşı oynar, hamleler sırayla yapılır, ekran canlı güncellenir
 - **İstatistikler:** oynanan, kazanılan, kaybedilen, beraberlik ve kazanma oranı
 - **Kişiselleştirilebilir tema:** hazır temalar veya kendi seçtiğin renkler (hesaba kaydedilir)
+- **Liderlik tablosu, günlük 1000 jeton, masa sohbeti**
+- **Ses efektleri:** kart, jeton, kazanma/kaybetme, sıra bildirimi. Dosya yok, sesler Web Audio ile üretilir; tek tuşla kapatılır
 - Jetonlar, istatistikler ve tema sunucuda tutulur, her cihazda aynıdır
 
 ## Teknik detaylar
@@ -78,9 +80,10 @@ Testler Postgres üzerinde de çalışır: `BJ_TEST_DB=pg node --test`
 - [x] Bota karşı mod, hesaplar, istatistikler, tema
 - [x] Online masalar
 - [x] Canlıya alma (Render + Neon Postgres)
-- [ ] Liderlik tablosu, masada sohbet, özel odalar
-- [ ] Günlük ücretsiz jeton, ses efektleri
-- [ ] Mobil uyumun iyileştirilmesi
+- [x] Liderlik tablosu, masada sohbet, günlük ücretsiz jeton
+- [x] Mobil uyum, ses efektleri
+- [ ] Insurance (sigorta) bahsi
+- [ ] Özel odalar
 
 ## Geliştirme notu
 

@@ -155,6 +155,7 @@
     if (delay !== undefined) {
       c.classList.add('dealing');
       c.style.animationDelay = delay + 'ms';
+      BJSound.play('card', delay);
     }
     return c;
   }
@@ -315,6 +316,7 @@
           setTimeout(() => {
             const face = cardEl(c, false);
             face.classList.add('flip');
+            BJSound.play('flip');
             back.replaceWith(face);
           }, flipAt);
         } else {
@@ -377,6 +379,10 @@
     } else {
       const outcome = BJ.roundOutcome(r);
       msg.classList.add(outcome);
+      if (state.anim && !state.anim.sounded) {
+        state.anim.sounded = true;
+        BJSound.play(r.hands.some((h) => h.result === 'blackjack') ? 'blackjack' : outcome === 'push' ? 'push' : outcome);
+      }
       const net = r.net > 0 ? '+' + r.net : String(r.net);
       let head;
       if (r.hands.length === 1) head = RESULT_TEXT[r.hands[0].result];
@@ -411,6 +417,7 @@
       b.type = 'button';
       b.disabled = frozen || v > u.chips - state.bet;
       b.addEventListener('click', () => {
+        BJSound.play('chip');
         state.bet += v;
         renderGame();
       });
@@ -565,6 +572,8 @@
     closeStream();
     online.view = null;
     online.seen.clear();
+    online.turnKey = null;
+    online.soundRound = null;
     online.face.clear();
     online.first = true;
     online.bet = 0;
@@ -590,7 +599,7 @@
       try {
         const log = $('chat-log');
         log.replaceChildren();
-        JSON.parse(e.data).forEach(addChatMessage);
+        JSON.parse(e.data).forEach((m) => addChatMessage(m, true));
       } catch (err) {
         /* bozuk veri yoksay */
       }
@@ -626,14 +635,15 @@
     }
   }
 
-  function addChatMessage(m) {
+  function addChatMessage(m, silent) {
     const log = $('chat-log');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const row = el('div', 'chat-msg');
     row.appendChild(el('strong', null, m.name + ': '));
     row.appendChild(document.createTextNode(m.text));
     log.appendChild(row);
-    if (!$('chat').classList.contains('open')) bumpUnread();
+    if (!silent && !$('chat').classList.contains('open')) bumpUnread();
+    if (!silent && state.user && m.name !== state.user.name) BJSound.play('chat');
     while (log.children.length > 50) log.removeChild(log.firstChild);
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
@@ -663,9 +673,12 @@
     if (!online.first) {
       if (!online.seen.has(c.id)) {
         node.classList.add('dealing');
-        node.style.animationDelay = online.delay++ * 260 + 'ms';
+        node.style.animationDelay = online.delay * 260 + 'ms';
+        BJSound.play('card', online.delay * 260);
+        online.delay++;
       } else if (!c.hidden && !online.face.has(c.id)) {
         node.classList.add('flip');
+        BJSound.play('flip');
       }
     }
     online.seen.add(c.id);
@@ -735,6 +748,7 @@
         b.type = 'button';
         b.disabled = online.pending || val > state.user.chips - online.bet;
         b.addEventListener('click', () => {
+          BJSound.play('chip');
           online.bet += val;
           renderTable();
         });
@@ -771,7 +785,14 @@
       msg.textContent = 'Kartlar dağıtılıyor…';
     } else if (v.phase === 'playing') {
       const cur = v.seats[v.turnSeat];
-      if (cur && cur.you) msg.textContent = 'Sıra sende' + t;
+      if (cur && cur.you) {
+        msg.textContent = 'Sıra sende' + t;
+        const key = v.round + ':' + v.turnSeat;
+        if (online.turnKey !== key) {
+          online.turnKey = key;
+          BJSound.play('turn');
+        }
+      }
       else msg.textContent = cur ? 'Sıra: ' + cur.name + t : '';
     } else if (v.phase === 'dealer') {
       msg.textContent = 'Krupiye oynuyor…';
@@ -781,6 +802,11 @@
       } else {
         const cls = me.net > 0 ? 'win' : me.net < 0 ? 'lose' : 'push';
         msg.classList.add(cls);
+        if (online.soundRound !== v.round) {
+          online.soundRound = v.round;
+          const bj = me.hands.some((h) => h.result === 'blackjack');
+          BJSound.play(bj ? 'blackjack' : cls);
+        }
         const word = me.net > 0 ? 'Kazandın' : me.net < 0 ? 'Kaybettin' : 'Beraberlik';
         msg.textContent = word + ' (' + (me.net > 0 ? '+' : '') + me.net + ' jeton)';
       }
@@ -918,6 +944,14 @@
       renderGame();
     });
     $('btn-deal').addEventListener('click', startRound);
+    const soundBtn = $('btn-sound');
+    const paintSound = () => (soundBtn.textContent = BJSound.isMuted() ? '🔇' : '🔊');
+    paintSound();
+    soundBtn.addEventListener('click', () => {
+      BJSound.setMuted(!BJSound.isMuted());
+      paintSound();
+      BJSound.play('chip');
+    });
     $('chat-toggle').addEventListener('click', () => setChatOpen(!$('chat').classList.contains('open')));
     $('chat-close').addEventListener('click', () => setChatOpen(false));
     $('chat-form').addEventListener('submit', async (ev) => {
