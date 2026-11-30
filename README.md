@@ -2,7 +2,7 @@
 
 Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karşı tek kişilik mod ve 5 kişilik online masalar var.
 
-**Canlı demo:** https://blackjack-dw47.onrender.com
+**Canlı demo:** https://blackjack95.onrender.com
 
 > Ücretsiz barındırma kullanıldığı için site bir süre kullanılmazsa uyur, ilk açılış yaklaşık 1 dakika sürebilir.
 
