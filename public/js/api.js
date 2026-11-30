@@ -1,0 +1,58 @@
+/*
+ * Sunucuyla konuşan kısım. app.js sadece bu dosyadaki fonksiyonları çağırır.
+ */
+(function () {
+  'use strict';
+
+  async function call(method, url, body) {
+    let res;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: 'same-origin',
+      });
+    } catch (e) {
+      const err = new Error('Sunucuya ulaşılamıyor. Sunucunun çalıştığından emin ol.');
+      err.status = 0;
+      throw err;
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      /* gövde yok */
+    }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || 'Bir hata oluştu (' + res.status + ').');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  window.BJApi = {
+    // Giriş yapılmamışsa null döner
+    me: async () => {
+      try {
+        return await call('GET', '/api/me');
+      } catch (e) {
+        if (e.status === 401) return null;
+        throw e;
+      }
+    },
+    register: (username, password) => call('POST', '/api/register', { username, password }),
+    login: (username, password) => call('POST', '/api/login', { username, password }),
+    logout: () => call('POST', '/api/logout', {}),
+    saveTheme: (theme) => call('PUT', '/api/theme', { theme }),
+    deal: (bet) => call('POST', '/api/bot/deal', { bet }),
+    act: (action) => call('POST', '/api/bot/action', { action }),
+    refill: () => call('POST', '/api/bot/refill', {}),
+    tables: () => call('GET', '/api/online/tables'),
+    joinTable: (table) => call('POST', '/api/online/join', { table }),
+    leaveTable: () => call('POST', '/api/online/leave', {}),
+    tableBet: (amount) => call('POST', '/api/online/bet', { amount }),
+    tableAct: (action) => call('POST', '/api/online/action', { action }),
+  };
+})();

@@ -1,0 +1,423 @@
+// Çalıştırmak için:  node --test
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const { createApp } = require('../server/server.js');
+
+const { makeBackend, USE_PG } = require('./helpers/backends.js');
+
+// BJ_TEST_DB=pg ise API testleri de gerçek Postgres üzerinde çalışır
+async function startServer() {
+  const backend = makeBackend();
+  const server = createApp(USE_PG ? { store: backend.store, storeIsRemote: true } : { dbFile: ':memory:' });
+  await server.ready;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, backend, base: 'http://127.0.0.1:' + server.address().port };
+}
+
+// Çerezleri tutan basit istemci (tarayıcı gibi)
+function client(base) {
+  let cookie = '';
+  async function req(method, url, body, extraHeaders) {
+    const headers = Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {});
+    if (cookie) headers.cookie = cookie;
+    const res = await fetch(base + url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    for (const c of res.headers.getSetCookie()) {
+      const kv = c.split(';')[0];
+      if (kv.startsWith('sid=')) cookie = kv === 'sid=' ? '' : kv;
+    }
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {}
+    return { status: res.status, json, headers: res.headers, text };
+  }
+  return { req, setCookie: (c) => (cookie = c), getCookie: () => cookie };
+}
+
+async function withServer(fn) {
+  const { server, backend, base } = await startServer();
+  try {
+    await fn(base);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await backend.close();
+  }
+}
+
+async function register(c, name, pw) {
+  return c.req('POST', '/api/register', { username: name, password: pw || 'sifre123' });
+}
+
+// Turu "stand" ile bitirir
+async function finishRound(c, res) {
+  while (res.json.round && res.json.round.phase === 'player') {
+    res = await c.req('POST', '/api/bot/action', { action: 'stand' });
+    assert.strictEqual(res.status, 200);
+  }
+  return res;
+}
+
+test('kayıt: geçersiz kullanıcı adı ve şifre reddedilir', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    assert.strictEqual((await register(c, 'ab')).status, 400);
+    assert.strictEqual((await register(c, 'bosluk var')).status, 400);
+    assert.strictEqual((await register(c, 'gecerli', '123')).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/register', { username: 123, password: {} })).status, 400);
+  }));
+
+test('kayıt: başarılı, 1000 jeton, oturum çerezi HttpOnly', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    const r = await register(c, 'Ahmet');
+    assert.strictEqual(r.status, 201);
+    assert.strictEqual(r.json.user.name, 'Ahmet');
+    assert.strictEqual(r.json.user.chips, 1000);
+    assert.deepStrictEqual(r.json.user.stats, { played: 0, won: 0, lost: 0, draw: 0 });
+    const sc = r.headers.getSetCookie()[0];
+    assert.match(sc, /HttpOnly/);
+    assert.match(sc, /SameSite=Lax/);
+    assert.strictEqual((await c.req('GET', '/api/me')).status, 200);
+  }));
+
+test('aynı kullanıcı adı (büyük/küçük harf fark etmez) tekrar alınamaz', () =>
+  withServer(async (base) => {
+    assert.strictEqual((await register(client(base), 'Mehmet')).status, 201);
+    assert.strictEqual((await register(client(base), 'mehmet')).status, 409);
+  }));
+
+test('şifre veritabanında düz metin olarak saklanmaz', async () => {
+  const { openDb, createStore } = require('../server/db.js');
+  const { hashPassword, verifyPassword } = require('../server/auth.js');
+  const { salt, hash } = await hashPassword('gizli-sifre');
+  assert.ok(!hash.includes('gizli'));
+  assert.strictEqual(await verifyPassword('gizli-sifre', salt, hash), true);
+  assert.strictEqual(await verifyPassword('yanlis', salt, hash), false);
+  const store = createStore(openDb(':memory:'));
+  await store.createUser({ username: 'x', passSalt: salt, passHash: hash, chips: 1 });
+  const row = await store.findUserByName('x');
+  assert.ok(row.pass_hash !== 'gizli-sifre' && !row.pass_hash.includes('gizli'));
+});
+
+test('giriş: yanlış şifre 401, doğru şifre çerez verir', () =>
+  withServer(async (base) => {
+    await register(client(base), 'Ayse', 'dogru-sifre');
+    const c = client(base);
+    assert.strictEqual((await c.req('POST', '/api/login', { username: 'Ayse', password: 'yanlis!!' })).status, 401);
+    assert.strictEqual((await c.req('POST', '/api/login', { username: 'yokkullanici', password: 'abcdef' })).status, 401);
+    assert.strictEqual((await c.req('GET', '/api/me')).status, 401);
+    const ok = await c.req('POST', '/api/login', { username: 'ayse', password: 'dogru-sifre' });
+    assert.strictEqual(ok.status, 200);
+    assert.strictEqual((await c.req('GET', '/api/me')).status, 200);
+  }));
+
+test('5 hatalı denemeden sonra giriş geçici olarak kilitlenir', () =>
+  withServer(async (base) => {
+    await register(client(base), 'Kilitli', 'dogru-sifre');
+    const c = client(base);
+    for (let i = 0; i < 5; i++) {
+      assert.strictEqual((await c.req('POST', '/api/login', { username: 'Kilitli', password: 'yanlis-' + i })).status, 401);
+    }
+    // doğru şifre bile artık 429
+    const r = await c.req('POST', '/api/login', { username: 'Kilitli', password: 'dogru-sifre' });
+    assert.strictEqual(r.status, 429);
+  }));
+
+test('çıkış oturumu geçersiz kılar (eski çerezle girilemez)', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Cikis');
+    const oldCookie = c.getCookie();
+    assert.strictEqual((await c.req('POST', '/api/logout', {})).status, 200);
+    assert.strictEqual((await c.req('GET', '/api/me')).status, 401);
+    c.setCookie(oldCookie);
+    assert.strictEqual((await c.req('GET', '/api/me')).status, 401);
+  }));
+
+test('giriş yapmadan oyun API\'si kullanılamaz', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    assert.strictEqual((await c.req('POST', '/api/bot/deal', { bet: 10 })).status, 401);
+    assert.strictEqual((await c.req('POST', '/api/bot/action', { action: 'hit' })).status, 401);
+    assert.strictEqual((await c.req('PUT', '/api/theme', { theme: {} })).status, 401);
+  }));
+
+test('POST application/json olmadan reddedilir (CSRF savunması)', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    const r = await c.req('POST', '/api/login', undefined, { 'Content-Type': 'text/plain' });
+    assert.strictEqual(r.status, 415);
+  }));
+
+test('tur: jeton ve istatistik sunucuda doğru güncellenir', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Oyuncu');
+    let chips = 1000;
+    let played = 0;
+    for (let i = 0; i < 12; i++) {
+      let res = await c.req('POST', '/api/bot/deal', { bet: 50 });
+      assert.strictEqual(res.status, 200);
+      res = await finishRound(c, res);
+      const r = res.json.round;
+      assert.strictEqual(r.phase, 'finished');
+      chips += r.net;
+      played += 1;
+      assert.strictEqual(res.json.user.chips, chips, 'jeton = önceki + net');
+      assert.strictEqual(res.json.user.stats.played, played);
+      const s = res.json.user.stats;
+      assert.strictEqual(s.played, s.won + s.lost + s.draw);
+    }
+  }));
+
+test('krupiyenin kapalı kartı tur bitene kadar tarayıcıya gönderilmez', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Gizli');
+    let found = false;
+    for (let i = 0; i < 40 && !found; i++) {
+      const res = await c.req('POST', '/api/bot/deal', { bet: 10 });
+      if (res.json.round.phase === 'player') {
+        found = true;
+        const hole = res.json.round.dealer[1];
+        assert.strictEqual(hole.hidden, true);
+        assert.strictEqual(hole.rank, undefined);
+        assert.strictEqual(hole.suit, undefined);
+        assert.ok(!res.text.includes('"shoe"'));
+        // sayfa yenilenince (me) de gizli kalmalı ve tur devam etmeli
+        const me = await c.req('GET', '/api/me');
+        assert.strictEqual(me.json.round.rid, res.json.round.rid);
+        assert.strictEqual(me.json.round.dealer[1].rank, undefined);
+        await finishRound(c, res);
+      } else {
+        // blackjack yüzünden anında bitti
+        assert.strictEqual(res.json.round.dealerHidden, false);
+      }
+    }
+    assert.ok(found, 'devam eden tur bulunamadı');
+  }));
+
+test('hile denemeleri: geçersiz bahis, fazla bahis, çift tur, turu yokken hamle', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Hileci');
+    assert.strictEqual((await c.req('POST', '/api/bot/action', { action: 'hit' })).status, 400);
+    for (const bet of [0, -50, 5, 10.5, '100', null, 99999999, 1001]) {
+      const r = await c.req('POST', '/api/bot/deal', { bet });
+      assert.strictEqual(r.status, 400, 'bet=' + JSON.stringify(bet));
+    }
+    // yeterli jeton yokken
+    let res;
+    for (let i = 0; i < 40; i++) {
+      res = await c.req('POST', '/api/bot/deal', { bet: 10 });
+      if (res.json.round.phase === 'player') break;
+    }
+    if (res.json.round.phase === 'player') {
+      assert.strictEqual((await c.req('POST', '/api/bot/deal', { bet: 10 })).status, 400); // zaten tur var
+      assert.strictEqual((await c.req('POST', '/api/bot/action', { action: 'noclip' })).status, 400);
+      await finishRound(c, res);
+    }
+  }));
+
+test('jeton yenileme sadece jeton bitince çalışır', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Fakir');
+    assert.strictEqual((await c.req('POST', '/api/bot/refill', {})).status, 400);
+  }));
+
+test('tema kaydedilir, geçersiz tema reddedilir', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Renkli');
+    const theme = { preset: 'custom', felt: '#004400', accent: '#ffcc00', back: '#112233' };
+    const ok = await c.req('PUT', '/api/theme', { theme });
+    assert.strictEqual(ok.status, 200);
+    assert.deepStrictEqual((await c.req('GET', '/api/me')).json.user.theme, theme);
+    for (const bad of [{ ...theme, felt: 'red' }, { ...theme, preset: '<script>' }, { ...theme, back: '#12345' }, null]) {
+      assert.strictEqual((await c.req('PUT', '/api/theme', { theme: bad })).status, 400);
+    }
+  }));
+
+test('kullanıcılar birbirinin verisini göremez', () =>
+  withServer(async (base) => {
+    const a = client(base);
+    const b = client(base);
+    await register(a, 'Birinci');
+    await register(b, 'Ikinci');
+    await finishRound(a, await a.req('POST', '/api/bot/deal', { bet: 100 }));
+    const meB = await b.req('GET', '/api/me');
+    assert.strictEqual(meB.json.user.name, 'Ikinci');
+    assert.strictEqual(meB.json.user.stats.played, 0);
+    assert.strictEqual(meB.json.user.chips, 1000);
+  }));
+
+test('statik dosyalar: ana sayfa gelir, dizin dışına çıkılamaz', () =>
+  withServer(async (base) => {
+    const home = await fetch(base + '/');
+    assert.strictEqual(home.status, 200);
+    assert.match(await home.text(), /Blackjack/);
+    assert.strictEqual(home.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(home.headers.get('content-security-policy'));
+    assert.strictEqual((await fetch(base + '/js/engine.js')).status, 200);
+    assert.strictEqual((await fetch(base + '/yok.html')).status, 404);
+    // fetch yolu normalize ettiği için ham HTTP ile dene
+    for (const p of ['/../server/db.js', '/..%2fserver/db.js', '/%2e%2e/server/auth.js', '/js/%00']) {
+      const status = await new Promise((resolve, reject) => {
+        const url = new URL(base);
+        http
+          .get({ host: url.hostname, port: url.port, path: p }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          })
+          .on('error', reject);
+      });
+      assert.ok(status === 404 || status === 400, p + ' -> ' + status);
+    }
+  }));
+
+// ---------- Online uçlar ----------
+
+test('online: giriş yapmadan lobi, katılma ve canlı akış kullanılamaz', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    assert.strictEqual((await c.req('GET', '/api/online/tables')).status, 401);
+    assert.strictEqual((await c.req('POST', '/api/online/join', { table: 't1' })).status, 401);
+    assert.strictEqual((await c.req('POST', '/api/online/bet', { amount: 10 })).status, 401);
+    assert.strictEqual((await c.req('POST', '/api/online/action', { action: 'hit' })).status, 401);
+    assert.strictEqual((await c.req('GET', '/api/online/stream')).status, 401);
+  }));
+
+test('online: geçersiz masa, masada değilken bahis/hamle/akış reddedilir', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Gezgin');
+    for (const table of ['t99999', '../x', 5, null, 't1; drop']) {
+      assert.strictEqual((await c.req('POST', '/api/online/join', { table })).status, 400, JSON.stringify(table));
+    }
+    assert.strictEqual((await c.req('POST', '/api/online/join', { table: 't9' })).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/online/bet', { amount: 10 })).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/online/action', { action: 'hit' })).status, 400);
+    assert.strictEqual((await c.req('GET', '/api/online/stream')).status, 409);
+    const lobby = await c.req('GET', '/api/online/tables');
+    assert.strictEqual(lobby.json.tables.length, 4);
+    assert.strictEqual(lobby.json.tableId, null);
+  }));
+
+test('online: masadayken bot oynanamaz; bot turu sürerken masaya oturulamaz', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Cifte');
+    const j = await c.req('POST', '/api/online/join', { table: 't1' });
+    assert.strictEqual(j.status, 200);
+    assert.strictEqual((await c.req('GET', '/api/me')).json.tableId, 't1');
+    assert.strictEqual((await c.req('POST', '/api/bot/deal', { bet: 10 })).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/online/leave', {})).status, 200);
+    assert.strictEqual((await c.req('GET', '/api/me')).json.tableId, null);
+
+    // bot turu başlat (blackjack ile anında bitmeyen bir tur bulana kadar)
+    let res;
+    for (let i = 0; i < 40; i++) {
+      res = await c.req('POST', '/api/bot/deal', { bet: 10 });
+      if (res.json.round.phase === 'player') break;
+    }
+    if (res.json.round.phase === 'player') {
+      assert.strictEqual((await c.req('POST', '/api/online/join', { table: 't1' })).status, 400);
+      await finishRound(c, res);
+    }
+  }));
+
+test('online: çıkış yapınca koltuk boşalır, iki kullanıcı lobide birbirini görür', () =>
+  withServer(async (base) => {
+    const a = client(base);
+    const b = client(base);
+    await register(a, 'Sol');
+    await register(b, 'Sag');
+    await a.req('POST', '/api/online/join', { table: 't2' });
+    await b.req('POST', '/api/online/join', { table: 't2' });
+    let lobby = await a.req('GET', '/api/online/tables');
+    assert.strictEqual(lobby.json.tables.find((t) => t.id === 't2').players, 2);
+    await a.req('POST', '/api/logout', {});
+    lobby = await b.req('GET', '/api/online/tables');
+    assert.strictEqual(lobby.json.tables.find((t) => t.id === 't2').players, 1);
+  }));
+
+test('sunucu tur ortasında yeniden başlarsa masadaki bahis iade edilir (gerçek dosya veritabanı)', async () => {
+  const os = require('node:os');
+  const path = require('node:path');
+  const fs = require('node:fs');
+  const file = path.join(os.tmpdir(), 'bj-restart-' + process.pid + '-' + Date.now() + '.db');
+  const start = async () => {
+    const server = createApp({ dbFile: file });
+    await server.ready;
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return { server, base: 'http://127.0.0.1:' + server.address().port };
+  };
+  const stop = (server) => new Promise((resolve) => server.close(resolve));
+
+  try {
+    let s = await start();
+    assert.strictEqual(s.server.refundedAtStart, 0);
+    const c = client(s.base);
+    await register(c, 'Kazazede');
+    assert.strictEqual((await c.req('POST', '/api/online/join', { table: 't1' })).status, 200);
+    assert.strictEqual((await c.req('POST', '/api/online/bet', { amount: 100 })).status, 200);
+    const me = await c.req('GET', '/api/me');
+    assert.strictEqual(me.json.user.chips, 900, 'bahis emanette, jetondan düşülmüş');
+    await stop(s.server); // tur ortasında "çökme"
+
+    s = await start();
+    assert.strictEqual(s.server.refundedAtStart, 1);
+    const c2 = client(s.base);
+    const login = await c2.req('POST', '/api/login', { username: 'Kazazede', password: 'sifre123' });
+    assert.strictEqual(login.status, 200);
+    assert.strictEqual(login.json.user.chips, 1000, 'bahis iade edildi');
+    assert.strictEqual(login.json.tableId, null, 'masa bellekten gitti, koltuk yok');
+    await stop(s.server);
+
+    s = await start();
+    assert.strictEqual(s.server.refundedAtStart, 0, 'üçüncü açılışta iade yok');
+
+    // Düzgün kapanış (güncelleme / SIGTERM): bahis hemen iade edilir
+    const c3 = client(s.base);
+    await c3.req('POST', '/api/login', { username: 'Kazazede', password: 'sifre123' });
+    await c3.req('POST', '/api/online/join', { table: 't1' });
+    await c3.req('POST', '/api/online/bet', { amount: 200 });
+    assert.strictEqual((await c3.req('GET', '/api/me')).json.user.chips, 800);
+    await s.server.shutdown();
+    s = await start();
+    assert.strictEqual(s.server.refundedAtStart, 0, 'düzgün kapanışta iade zaten yapılmıştı');
+    const c4 = client(s.base);
+    const l4 = await c4.req('POST', '/api/login', { username: 'Kazazede', password: 'sifre123' });
+    assert.strictEqual(l4.json.user.chips, 1000);
+    await stop(s.server);
+  } finally {
+    for (const suffix of ['', '-wal', '-shm']) {
+      try {
+        fs.unlinkSync(file + suffix);
+      } catch (e) {}
+    }
+  }
+});
+
+test('/healthz veritabanına dokunmadan "ok" döner', () =>
+  withServer(async (base) => {
+    const r = await client(base).req('GET', '/healthz');
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.text, 'ok');
+  }));
+
+test('çevrimiçi masadayken bot oyunu ve jeton yenileme reddedilir', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Masada');
+    assert.strictEqual((await c.req('POST', '/api/online/join', { table: 't1' })).status, 200);
+    assert.strictEqual((await c.req('POST', '/api/bot/deal', { bet: 10 })).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/bot/refill', {})).status, 400);
+  }));

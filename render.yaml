@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: blackjack
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server/server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: HOST
+        value: 0.0.0.0
+      - key: SECURE_COOKIES
+        value: 1
+      - key: TRUST_PROXY
+        value: 1
+      - key: DATABASE_URL
+        sync: false

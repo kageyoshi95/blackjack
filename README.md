@@ -13,7 +13,7 @@ Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karş
 
 ## Teknik detaylar
 
-- **Altyapı:** Node.js, saf JavaScript arayüz, SQLite (`node:sqlite`). Harici paket bağımlılığı yok
+- **Altyapı:** Node.js, saf JavaScript arayüz, SQLite (yerelde, `node:sqlite`) ve Postgres (canlıda, `pg`)
 - **Canlı güncelleme:** Server-Sent Events (SSE)
 - **Oyun mantığı sunucuda:** kartları ve sonuçları sunucu belirler. Krupiyenin kapalı kartı tur bitene kadar tarayıcıya gönderilmez
 - **Güvenlik:** şifreler `scrypt` ile hash'lenir, oturum çerezi HttpOnly, hatalı girişlerde geçici kilit, Content-Security-Policy ve CSRF savunması
@@ -36,6 +36,12 @@ Testler için:
 node --test
 ```
 
+## Canlıya alma
+
+`render.yaml` ile [Render](https://render.com) üzerinde, veritabanı olarak [Neon](https://neon.tech) Postgres ile çalışır. `DATABASE_URL` ortam değişkeni verilirse Postgres, verilmezse yerel SQLite kullanılır. Sağlık kontrolü: `/healthz`.
+
+Testler Postgres üzerinde de çalışır: `BJ_TEST_DB=pg node --test`
+
 ## Klasör yapısı
 
 | Yol | Açıklama |
@@ -45,14 +51,15 @@ node --test
 | `server/server.js` | HTTP sunucusu ve API |
 | `server/table.js` | Online masalar (koltuklar, bahis, sıra, krupiye, ödemeler) |
 | `server/botgame.js` | Bota karşı oyun |
-| `server/db.js`, `server/auth.js` | Veritabanı, şifre ve oturum işlemleri |
+| `server/db.js`, `server/pgdb.js` | Veritabanı katmanı (SQLite / Postgres, aynı arayüz) |
+| `server/auth.js` | Şifre ve oturum işlemleri |
 | `test/` | Otomatik testler |
 
 ## Yol haritası
 
 - [x] Bota karşı mod, hesaplar, istatistikler, tema
 - [x] Online masalar
-- [ ] Canlıya alma
+- [x] Canlıya alma (Render + Neon Postgres)
 - [ ] Liderlik tablosu, masada sohbet, özel odalar
 - [ ] Günlük ücretsiz jeton, ses efektleri
 - [ ] Mobil uyumun iyileştirilmesi
