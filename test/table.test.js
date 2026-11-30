@@ -422,3 +422,34 @@ test('düzgün kapanış: refundOwn bahisleri hemen iade eder (bekleme gerekmez)
   assert.strictEqual(await t.chips('ali'), 1000);
   await t.backend.close();
 });
+
+test('sohbet: masadakilere gider, geçmiş yeni gelene verilir, sınırlar uygulanır', async () => {
+  const t = await setup(['10', '10', '9', '7']);
+  await t.addUser('ali');
+  await t.addUser('veli');
+  await t.addUser('disarida');
+  await t.join('ali');
+  const resA = t.connect('ali');
+  await t.join('veli');
+  const resV = t.connect('veli');
+
+  t.mgr.chat(t.users.ali, '  merhaba   herkese ');
+  const last = (res) => {
+    const w = res.writes.filter((x) => x.startsWith('event: chat\n'));
+    return JSON.parse(w[w.length - 1].split('data: ')[1]);
+  };
+  assert.deepStrictEqual([last(resA).name, last(resA).text], ['ali', 'merhaba herkese']);
+  assert.strictEqual(last(resV).text, 'merhaba herkese');
+
+  // geçmiş: sonradan bağlanan görür
+  const late = t.connect('veli');
+  const hist = JSON.parse(late.writes.find((x) => x.startsWith('event: chatlog')).split('data: ')[1]);
+  assert.strictEqual(hist.length, 1);
+
+  await assert.rejects(async () => t.mgr.chat(t.users.ali, 'hemen'), /hızlı/);
+  await assert.rejects(async () => t.mgr.chat(t.users.veli, '   '), /boş/);
+  await assert.rejects(async () => t.mgr.chat(t.users.veli, 'x'.repeat(201)), /en fazla/);
+  await assert.rejects(async () => t.mgr.chat(t.users.veli, 42), /Geçersiz/);
+  await assert.rejects(async () => t.mgr.chat(t.users.disarida, 'selam'), /masada değilsin/);
+  await t.finish();
+});

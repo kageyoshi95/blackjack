@@ -16,6 +16,7 @@ const { createOnlineManager } = require('./table');
 
 const START_CHIPS = 1000;
 const REFILL_CHIPS = 500;
+const DAILY_CHIPS = 1000; // günlük ücretsiz jeton
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const MAX_FAILS = 5; // art arda hatalı şifre
@@ -55,6 +56,9 @@ function createApp(options) {
   const secureCookies = !!opts.secureCookies;
   const trustProxy = !!opts.trustProxy;
   const bootId = crypto.randomUUID();
+  const now = opts.now || (() => Date.now());
+  // Gün, Türkiye saatine göre (UTC+3) gece yarısı değişir
+  const dayKey = () => Math.floor((now() + 3 * 3600 * 1000) / 86400000);
 
   // ---------- Veritabanı: dışarıdan verilen, Postgres (DATABASE_URL) ya da SQLite ----------
   let store = opts.store;
@@ -105,6 +109,8 @@ function createApp(options) {
       chips: u.chips,
       stats: { played: u.played, won: u.won, lost: u.lost, draw: u.draw },
       theme,
+      dailyAvailable: (u.last_daily || 0) < dayKey(),
+      dailyChips: DAILY_CHIPS,
     };
   }
 
@@ -273,6 +279,30 @@ function createApp(options) {
       return state(user.id, round);
     },
 
+    'POST /api/daily': async (ctx) => {
+      const user = await requireUser(ctx);
+      if (online.tableOf(user.id)) throw new GameError('Masadayken günlük jeton alınamaz. Önce masadan ayrıl.');
+      if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
+      const row = await store.claimDaily(user.id, dayKey(), DAILY_CHIPS);
+      if (!row) throw new GameError('Bugünkü jetonunu zaten aldın. Yarın tekrar gel!');
+      return state(user.id, null);
+    },
+
+    'GET /api/leaderboard': async (ctx) => {
+      const user = await requireUser(ctx);
+      const rows = await store.topPlayers(10);
+      return {
+        players: rows.map((r, i) => ({
+          rank: i + 1,
+          name: r.display_name,
+          chips: r.chips,
+          played: r.played,
+          won: r.won,
+          you: r.id === user.id,
+        })),
+      };
+    },
+
     // ---- Online masalar ----
     'GET /api/online/tables': async (ctx) => {
       const user = await requireUser(ctx);
@@ -296,6 +326,12 @@ function createApp(options) {
     'POST /api/online/bet': async (ctx) => {
       const user = await requireUser(ctx);
       await online.bet(user.id, ctx.body.amount);
+      return { ok: true };
+    },
+
+    'POST /api/online/chat': async (ctx) => {
+      const user = await requireUser(ctx);
+      online.chat(user.id, ctx.body.text);
       return { ok: true };
     },
 

@@ -21,6 +21,9 @@ const BJ = require('../public/js/engine.js');
 const { GameError } = require('./botgame');
 
 const MAX_SEATS = 5;
+const CHAT_MAX = 200; // mesaj uzunluğu
+const CHAT_KEEP = 30; // hatırlanan mesaj sayısı
+const CHAT_GAP_MS = 800; // iki mesaj arası en az süre
 const MIN_BET = 10;
 const MAX_BET = 1000000;
 const MAX_HANDS = 4;
@@ -62,6 +65,8 @@ class Table {
     this.token = 0; // her zamanlayıcı değişiminde artar; eski zamanlayıcılar işlem yapmaz
     this.queue = Promise.resolve();
     this.round = 0;
+    this.chat = []; // son mesajlar (bellekte; sunucu yeniden başlarsa sıfırlanır)
+    this.chatSeq = 0;
   }
 
   // ---------- Sıralı işlem kuyruğu ----------
@@ -200,7 +205,37 @@ class Table {
         }).catch(() => {});
       }
     });
+    // Yeni bağlanana önceki mesajları gönder
+    try {
+      res.write('event: chatlog\ndata: ' + JSON.stringify(this.chat) + '\n\n');
+    } catch (e) {
+      this.clients.delete(client);
+    }
     this.broadcast();
+  }
+
+  // Masa sohbeti: veritabanına yazılmaz, sadece masadakilere yayınlanır
+  sendChat(userId, text) {
+    const seat = this.seatOf(userId);
+    if (!seat) throw new GameError('Bu masada değilsin.');
+    if (typeof text !== 'string') throw new GameError('Geçersiz mesaj.');
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) throw new GameError('Mesaj boş olamaz.');
+    if (clean.length > CHAT_MAX) throw new GameError('Mesaj en fazla ' + CHAT_MAX + ' karakter olabilir.');
+    const now = Date.now();
+    if (seat.lastChat && now - seat.lastChat < CHAT_GAP_MS) throw new GameError('Çok hızlı yazıyorsun, biraz bekle.');
+    seat.lastChat = now;
+    const msg = { id: ++this.chatSeq, name: seat.name, text: clean, at: now };
+    this.chat.push(msg);
+    if (this.chat.length > CHAT_KEEP) this.chat.shift();
+    for (const c of [...this.clients]) {
+      try {
+        c.res.write('event: chat\ndata: ' + JSON.stringify(msg) + '\n\n');
+      } catch (e) {
+        this.clients.delete(c);
+      }
+    }
+    return msg;
   }
 
   dropClient(client) {
@@ -632,6 +667,7 @@ function createOnlineManager(options) {
     },
     bet: (userId, amount) => tableFor(userId).bet(userId, amount),
     act: (userId, kind) => tableFor(userId).act(userId, kind),
+    chat: (userId, text) => tableFor(userId).sendChat(userId, text),
     subscribe: (userId, res) => tableFor(userId).subscribe(userId, res),
     view: (userId) => tableFor(userId).view(userId),
     shutdown() {

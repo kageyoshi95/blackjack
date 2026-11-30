@@ -14,6 +14,7 @@
       <span class="user-chip"><span id="hdr-name"></span></span>
       <span class="user-chip chips">● <span id="hdr-chips">0</span></span>
       <button class="btn small" id="btn-theme" type="button">Tema</button>
+      <button class="btn small" id="btn-board" type="button">Liderlik</button>
       <button class="btn small" id="btn-stats" type="button">İstatistikler</button>
       <button class="btn small ghost" id="btn-logout" type="button">Çıkış</button>
     </div>
@@ -44,6 +45,7 @@
     <!-- Ana sayfa -->
     <section id="view-home" class="view hidden">
       <h1 id="home-title">Oyun modu seç</h1>
+      <button class="btn daily hidden" id="btn-daily" type="button"></button>
       <div class="mode-grid">
         <button class="mode-card" id="mode-bot" type="button">
           <span class="mode-icon">🤖</span>
@@ -72,6 +74,14 @@
         </div>
       </div>
       <button class="btn" id="stats-back" type="button">← Ana sayfa</button>
+    </section>
+
+    <!-- Liderlik -->
+    <section id="view-board" class="view hidden">
+      <h1>Liderlik tablosu</h1>
+      <p class="muted">En çok jetonu olan 10 oyuncu.</p>
+      <ol class="board" id="board-list"></ol>
+      <button class="btn" id="board-back" type="button">← Ana sayfa</button>
     </section>
 
     <!-- Tema -->
@@ -137,6 +147,14 @@
           <button class="btn" data-tact="double" type="button">Double</button>
           <button class="btn" data-tact="split" type="button">Böl (Split)</button>
         </div>
+      </div>
+
+      <div class="chat">
+        <div class="chat-log" id="chat-log"></div>
+        <form class="chat-form" id="chat-form" autocomplete="off">
+          <input id="chat-input" type="text" maxlength="200" placeholder="Masaya mesaj yaz…" />
+          <button class="btn small" type="submit">Gönder</button>
+        </form>
       </div>
     </section>
 

@@ -22,6 +22,7 @@ function mapUser(r) {
     lost: num(r.lost),
     draw: num(r.draw),
     created_at: num(r.created_at),
+    last_daily: num(r.last_daily),
   };
 }
 
@@ -51,8 +52,10 @@ const SCHEMA = `
     lost         BIGINT NOT NULL DEFAULT 0,
     draw         BIGINT NOT NULL DEFAULT 0,
     theme        TEXT,
-    created_at   BIGINT NOT NULL
+    created_at   BIGINT NOT NULL,
+    last_daily   BIGINT NOT NULL DEFAULT 0
   );
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily BIGINT NOT NULL DEFAULT 0;
   CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower ON users (lower(username));
 
   CREATE TABLE IF NOT EXISTS sessions (
@@ -182,6 +185,23 @@ function createPgStore(pool, options) {
          WHERE id = $5 RETURNING id`,
         [chips, outcome === 'win' ? 1 : 0, outcome === 'lose' ? 1 : 0, outcome === 'push' ? 1 : 0, userId]
       );
+    },
+
+    async claimDaily(userId, dayKey, amount) {
+      const r = await query(
+        `UPDATE users SET chips = chips + $1::bigint, last_daily = $2::bigint
+         WHERE id = $3 AND last_daily < $2::bigint RETURNING *`,
+        [amount, dayKey, userId]
+      );
+      return r.rows.length ? mapUser(r.rows[0]) : null;
+    },
+
+    async topPlayers(limit) {
+      const r = await query(
+        'SELECT id, display_name, chips, played, won FROM users ORDER BY chips DESC, id ASC LIMIT $1::int',
+        [limit]
+      );
+      return r.rows.map((x) => ({ ...x, id: num(x.id), chips: num(x.chips), played: num(x.played), won: num(x.won) }));
     },
 
     // ---- Online masa emaneti (db.js ile aynı davranış) ----

@@ -421,3 +421,66 @@ test('çevrimiçi masadayken bot oyunu ve jeton yenileme reddedilir', () =>
     assert.strictEqual((await c.req('POST', '/api/bot/deal', { bet: 10 })).status, 400);
     assert.strictEqual((await c.req('POST', '/api/bot/refill', {})).status, 400);
   }));
+
+test('liderlik tablosu: giriş ister, sıralar ve kendini işaretler', () =>
+  withServer(async (base) => {
+    assert.strictEqual((await client(base).req('GET', '/api/leaderboard')).status, 401);
+    const a = client(base);
+    const b = client(base);
+    await register(a, 'Birinci');
+    await register(b, 'Ikinci');
+    // Ikinci bir tur oynayıp jetonunu değiştirsin
+    const d = await b.req('POST', '/api/bot/deal', { bet: 100 });
+    await finishRound(b, d);
+    const r = await a.req('GET', '/api/leaderboard');
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.json.players.length, 2);
+    assert.deepStrictEqual(r.json.players.map((p) => p.rank), [1, 2]);
+    assert.strictEqual(r.json.players.filter((p) => p.you).length, 1);
+    assert.strictEqual(r.json.players.find((p) => p.you).name, 'Birinci');
+    assert.ok(r.json.players[0].chips >= r.json.players[1].chips);
+  }));
+
+test('günlük jeton: gün başına bir kez, ertesi gün yeniden, masadayken alınamaz', async () => {
+  let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const backend = makeBackend();
+  const server = createApp(
+    USE_PG ? { store: backend.store, storeIsRemote: true, now: () => clock } : { dbFile: ':memory:', now: () => clock }
+  );
+  await server.ready;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  try {
+    const c = client(base);
+    const reg = await register(c, 'Gunluk');
+    assert.strictEqual(reg.json.user.dailyAvailable, true);
+    assert.strictEqual(reg.json.user.dailyChips, 1000);
+
+    await c.req('POST', '/api/online/join', { table: 't1' });
+    assert.strictEqual((await c.req('POST', '/api/daily', {})).status, 400, 'masadayken alınamaz');
+    await c.req('POST', '/api/online/leave', {});
+
+    const r1 = await c.req('POST', '/api/daily', {});
+    assert.strictEqual(r1.status, 200);
+    assert.strictEqual(r1.json.user.chips, 2000);
+    assert.strictEqual(r1.json.user.dailyAvailable, false);
+    assert.strictEqual((await c.req('POST', '/api/daily', {})).status, 400, 'aynı gün ikinci kez yok');
+
+    clock += 24 * 3600 * 1000; // ertesi gün
+    assert.strictEqual((await c.req('GET', '/api/me')).json.user.dailyAvailable, true);
+    assert.strictEqual((await c.req('POST', '/api/daily', {})).json.user.chips, 3000);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await backend.close();
+  }
+});
+
+test('sohbet: masada olmayan yazamaz, masadaki yazar', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Sohbetci');
+    assert.strictEqual((await c.req('POST', '/api/online/chat', { text: 'selam' })).status, 400);
+    await c.req('POST', '/api/online/join', { table: 't1' });
+    assert.strictEqual((await c.req('POST', '/api/online/chat', { text: '<b>selam</b>' })).status, 200);
+    assert.strictEqual((await client(base).req('POST', '/api/online/chat', { text: 'x' })).status, 401);
+  }));
