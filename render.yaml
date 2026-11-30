@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: bicycle95
+    name: bicycle95-BJ
     runtime: node
     plan: free
     buildCommand: npm install
