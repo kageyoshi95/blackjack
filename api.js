@@ -49,6 +49,7 @@
     deal: (bet) => call('POST', '/api/bot/deal', { bet }),
     act: (action) => call('POST', '/api/bot/action', { action }),
     refill: () => call('POST', '/api/bot/refill', {}),
+    leaderboard: () => call('GET', '/api/leaderboard'),
     tables: () => call('GET', '/api/online/tables'),
     joinTable: (table) => call('POST', '/api/online/join', { table }),
     leaveTable: () => call('POST', '/api/online/leave', {}),

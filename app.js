@@ -10,7 +10,7 @@
 
   const CHIP_VALUES = [10, 25, 50, 100, 500];
   const MIN_BET = 10;
-  const VIEWS = ['loading', 'login', 'home', 'stats', 'theme', 'game', 'lobby', 'table'];
+  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table'];
 
   // Animasyon: her kart arasında bu kadar ms beklenir
   const STEP_MS = 380;
@@ -186,11 +186,13 @@
       $('hdr-chips').textContent = displayChips();
       const locked = isLocked();
       $('btn-stats').disabled = locked;
+      $('btn-board').disabled = locked;
       $('btn-theme').disabled = locked;
       $('btn-logout').disabled = locked;
     }
     if (state.view === 'home') renderHome();
     if (state.view === 'stats') renderStats();
+    if (state.view === 'board' && !state.boardLoaded) loadBoard();
     if (state.view === 'theme') renderTheme();
     if (state.view === 'game') renderGame();
     if (state.view === 'table' && online.view) renderTable();
@@ -218,6 +220,30 @@
     const rate = s.played ? (s.won / s.played) * 100 : 0;
     $('st-rate').textContent = rate.toFixed(1) + '%';
     $('st-bar').style.width = rate + '%';
+  }
+
+  // ---------- Liderlik tablosu ----------
+
+  async function loadBoard() {
+    state.boardLoaded = true;
+    const list = $('board-list');
+    list.textContent = '';
+    list.appendChild(el('li', 'board-empty', 'Yükleniyor...'));
+    try {
+      const data = await BJApi.leaderboard();
+      list.textContent = '';
+      data.players.forEach((p) => {
+        const li = el('li', 'board-row' + (p.you ? ' you' : ''));
+        li.appendChild(el('span', 'board-rank', '#' + p.rank));
+        li.appendChild(el('span', 'board-name', p.name + (p.you ? ' (sen)' : '')));
+        li.appendChild(el('span', 'board-games', p.played + ' oyun'));
+        li.appendChild(el('span', 'board-chips', '● ' + p.chips));
+        list.appendChild(li);
+      });
+    } catch (e) {
+      list.textContent = '';
+      list.appendChild(el('li', 'board-empty', e.message));
+    }
   }
 
   // ---------- Oyun masası ----------
@@ -365,6 +391,7 @@
     const locked = isLocked();
     $('hdr-chips').textContent = displayChips();
     $('btn-stats').disabled = locked;
+    $('btn-board').disabled = locked;
     $('btn-theme').disabled = locked;
     $('btn-logout').disabled = locked;
   }
@@ -778,6 +805,15 @@
     });
     $('btn-theme').addEventListener('click', () => {
       if (!isLocked()) showView('theme');
+    });
+    $('btn-board').addEventListener('click', () => {
+      if (isLocked()) return;
+      state.boardLoaded = false;
+      showView('board');
+    });
+    $('board-back').addEventListener('click', () => {
+      state.boardLoaded = false;
+      showView('home');
     });
     $('stats-back').addEventListener('click', () => showView('home'));
     $('theme-back').addEventListener('click', () => showView('home'));

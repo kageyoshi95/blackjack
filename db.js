@@ -1,12 +1,22 @@
 /*
- * Veritabanı (SQLite). Node.js'in kendi içindeki node:sqlite modülü kullanılır,
- * ekstra bir şey kurmak gerekmez.
+ * Veritabanı katmanı, SQLite sürümü (yerelde çalıştırırken kullanılır).
+ * Node.js'in kendi içindeki node:sqlite modülü kullanılır, ekstra bir şey kurmak gerekmez.
+ *
+ * Canlıda Postgres kullanılır (server/pgdb.js). İkisi AYNI arayüzü sunar, yani
+ * sunucunun geri kalanı hangisinin çalıştığını bilmez. Bu yüzden tüm fonksiyonlar async'tir.
+ *
+ * Emanet (escrow): online masada bahse konan jeton, tur bitene kadar "emanet" tabloda durur.
+ * Her emanet kaydı, onu yazan sunucunun kimliğini (boot_id) taşır. Sunucu çökerse başka bir
+ * sunucu o emaneti sahibine iade eder (sweepOrphans). Yeni sürüm yüklenirken eski ve yeni
+ * sunucu kısa süre birlikte çalışabilir; çalışmakta olan sunucunun emaneti iade EDİLMEZ,
+ * çünkü sunucular "hayattayım" bilgisini (instances.last_seen) güncel tutar.
  */
 'use strict';
 
-const { DatabaseSync } = require('node:sqlite');
+const crypto = require('node:crypto');
 
 function openDb(file) {
+  const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -33,18 +43,26 @@ function openDb(file) {
       expires_at INTEGER NOT NULL
     );
 
-    -- Online masada bahse konulmuş ama henüz sonuçlanmamış jetonlar (emanet).
-    -- Sunucu tur ortasında kapanırsa açılışta bu jetonlar sahiplerine iade edilir.
     CREATE TABLE IF NOT EXISTS escrow (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-      amount  INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0)
+      amount  INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),
+      boot_id TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS instances (
+      boot_id   TEXT PRIMARY KEY,
+      last_seen INTEGER NOT NULL
     );
   `);
+  // Eski sürümden gelen veritabanı: emanet tablosunda sunucu kimliği sütunu yoksa ekle
+  const cols = db.prepare('PRAGMA table_info(escrow)').all().map((c) => c.name);
+  if (!cols.includes('boot_id')) db.exec('ALTER TABLE escrow ADD COLUMN boot_id TEXT');
   return db;
 }
 
-// Tüm SQL sorguları burada toplanır; server.js SQL bilmek zorunda kalmaz.
-function createStore(db) {
+function createStore(db, options) {
+  const bootId = (options && options.bootId) || crypto.randomUUID();
+
   const q = {
     insertUser: db.prepare(
       `INSERT INTO users (username, display_name, pass_salt, pass_hash, chips, created_at)
@@ -65,21 +83,35 @@ function createStore(db) {
     recordResult: db.prepare(
       'UPDATE users SET played = played + 1, won = won + ?, lost = lost + ?, draw = draw + ? WHERE id = ?'
     ),
-    escrowAdd: db.prepare(
-      `INSERT INTO escrow (user_id, amount) VALUES (?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET amount = amount + excluded.amount`
-    ),
-    escrowGet: db.prepare('SELECT amount FROM escrow WHERE user_id = ?'),
-    escrowDel: db.prepare('DELETE FROM escrow WHERE user_id = ?'),
-    escrowAll: db.prepare('SELECT user_id, amount FROM escrow'),
     applyRound: db.prepare(
       `UPDATE users SET chips = ?, played = played + 1,
          won = won + ?, lost = lost + ?, draw = draw + ?
        WHERE id = ?`
     ),
+    escrowAdd: db.prepare(
+      `INSERT INTO escrow (user_id, amount, boot_id) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET amount = amount + excluded.amount, boot_id = excluded.boot_id`
+    ),
+    escrowGet: db.prepare('SELECT amount FROM escrow WHERE user_id = ?'),
+    escrowDel: db.prepare('DELETE FROM escrow WHERE user_id = ?'),
+    ownEscrow: db.prepare('SELECT user_id FROM escrow WHERE boot_id = ?'),
+    orphans: db.prepare(
+      `SELECT e.user_id FROM escrow e LEFT JOIN instances i ON i.boot_id = e.boot_id
+       WHERE e.boot_id IS NULL
+          OR (e.boot_id <> ? AND (i.last_seen IS NULL OR i.last_seen <= ?))`
+    ),
+    foreignEscrow: db.prepare('SELECT COUNT(*) AS n FROM escrow WHERE boot_id IS NOT NULL AND boot_id <> ?'),
+    touch: db.prepare(
+      `INSERT INTO instances (boot_id, last_seen) VALUES (?, ?)
+       ON CONFLICT(boot_id) DO UPDATE SET last_seen = excluded.last_seen`
+    ),
+    deleteStaleInstances: db.prepare('DELETE FROM instances WHERE boot_id <> ? AND last_seen <= ?'),
+    deleteInstance: db.prepare('DELETE FROM instances WHERE boot_id = ?'),
+    top: db.prepare('SELECT id, display_name, chips, played, won FROM users ORDER BY chips DESC, id ASC LIMIT ?'),
   };
 
-  // Birden fazla işlemi ya hep birlikte ya hiç yapmak için
+  // Birden fazla işlemi ya hep birlikte ya hiç yapmak için.
+  // (SQLite işlemleri anlık çalıştığı için araya başka bir işlem giremez.)
   function tx(fn) {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -102,54 +134,43 @@ function createStore(db) {
   }
 
   return {
-    createUser({ username, passSalt, passHash, chips }) {
+    bootId,
+    async init() {},
+    async close() {
+      try {
+        db.close();
+      } catch (e) {}
+    },
+
+    async createUser({ username, passSalt, passHash, chips }) {
       const info = q.insertUser.run(username, username, passSalt, passHash, chips, Date.now());
       return Number(info.lastInsertRowid);
     },
-    findUserByName: (name) => q.userByName.get(name),
-    findUserById: (id) => q.userById.get(id),
-    createSession: (userId, tokenHash, expiresAt) => q.insertSession.run(tokenHash, userId, expiresAt),
-    findUserBySession: (tokenHash) => q.sessionUser.get(tokenHash, Date.now()),
-    deleteSession: (tokenHash) => q.deleteSession.run(tokenHash),
-    purgeExpiredSessions: () => q.purgeSessions.run(Date.now()),
-    setChips: (userId, chips) => q.setChips.run(chips, userId),
-    setTheme: (userId, themeJson) => q.setTheme.run(themeJson, userId),
+    findUserByName: async (name) => q.userByName.get(name),
+    findUserById: async (id) => q.userById.get(id),
+
+    createSession: async (userId, tokenHash, expiresAt) => {
+      q.insertSession.run(tokenHash, userId, expiresAt);
+    },
+    findUserBySession: async (tokenHash) => q.sessionUser.get(tokenHash, Date.now()),
+    deleteSession: async (tokenHash) => {
+      q.deleteSession.run(tokenHash);
+    },
+    purgeExpiredSessions: async () => {
+      q.purgeSessions.run(Date.now());
+    },
+
+    setChips: async (userId, chips) => {
+      q.setChips.run(chips, userId);
+    },
+    setTheme: async (userId, themeJson) => {
+      q.setTheme.run(themeJson, userId);
+    },
     // Jeton ekle/çıkar. Bakiye eksiye düşecekse işlem yapılmaz ve false döner.
-    addChips(userId, delta) {
-      return Number(q.addChips.run(delta, userId, delta).changes) === 1;
-    },
-    // Sadece istatistik (online masa: jetonlar addChips ile ayrıca işlenir)
-    recordResult(userId, outcome) {
-      q.recordResult.run(outcome === 'win' ? 1 : 0, outcome === 'lose' ? 1 : 0, outcome === 'push' ? 1 : 0, userId);
-    },
-    // Online masa: bahsi jetondan düş ve emanete al (ikisi birlikte). Jeton yetmezse false.
-    stake(userId, amount) {
-      return tx(() => {
-        if (Number(q.addChips.run(-amount, userId, -amount).changes) !== 1) return false;
-        q.escrowAdd.run(userId, amount);
-        return true;
-      });
-    },
-    // Online masa: tur bitti. Kazancı yatır, emaneti kapat, istatistiği yaz (hepsi birlikte).
-    settle(userId, payout, outcome) {
-      tx(() => {
-        if (payout > 0) q.addChips.run(payout, userId, payout);
-        q.escrowDel.run(userId);
-        q.recordResult.run(outcome === 'win' ? 1 : 0, outcome === 'lose' ? 1 : 0, outcome === 'push' ? 1 : 0, userId);
-      });
-    },
-    // Bahsi iade et (tur başlamadan masadan ayrılma)
-    refundEscrow: (userId) => tx(() => refund(userId)),
-    // Açılışta: yarım kalmış turlardaki tüm bahisleri iade et. İade edilen oyuncu sayısını döndürür.
-    refundAllEscrow() {
-      return tx(() => {
-        const rows = q.escrowAll.all();
-        for (const r of rows) refund(Number(r.user_id));
-        return rows.length;
-      });
-    },
-    // Tur bitince: yeni jeton miktarı + istatistik (win | lose | push)
-    applyRound(userId, chips, outcome) {
+    addChips: async (userId, delta) => Number(q.addChips.run(delta, userId, delta).changes) === 1,
+
+    // Bota karşı tur bitti: yeni jeton miktarı + istatistik (win | lose | push)
+    async applyRound(userId, chips, outcome) {
       q.applyRound.run(
         chips,
         outcome === 'win' ? 1 : 0,
@@ -157,6 +178,63 @@ function createStore(db) {
         outcome === 'push' ? 1 : 0,
         userId
       );
+    },
+
+    // Liderlik tablosu: en çok jetonu olanlar
+    async topPlayers(limit) {
+      return q.top.all(limit).map((r) => ({ ...r, chips: Number(r.chips), played: Number(r.played), won: Number(r.won) }));
+    },
+
+    // ---- Online masa emaneti ----
+
+    // Bahsi jetondan düş ve emanete al (ikisi birlikte). Güncel kullanıcı satırını döndürür; jeton yetmezse null.
+    async stake(userId, amount) {
+      return tx(() => {
+        if (Number(q.addChips.run(-amount, userId, -amount).changes) !== 1) return null;
+        q.escrowAdd.run(userId, amount, bootId);
+        q.touch.run(bootId, Date.now());
+        return q.userById.get(userId);
+      });
+    },
+    // Tur bitti: kazancı yatır, emaneti kapat, istatistiği yaz (hepsi birlikte). Güncel satırı döndürür.
+    async settle(userId, payout, outcome) {
+      return tx(() => {
+        if (payout > 0) q.addChips.run(payout, userId, payout);
+        q.escrowDel.run(userId);
+        q.recordResult.run(outcome === 'win' ? 1 : 0, outcome === 'lose' ? 1 : 0, outcome === 'push' ? 1 : 0, userId);
+        return q.userById.get(userId);
+      });
+    },
+    // Tur başlamadan bahsi geri al. Güncel satırı döndürür.
+    async refundEscrow(userId) {
+      return tx(() => {
+        refund(userId);
+        return q.userById.get(userId);
+      });
+    },
+
+    // "Hayattayım" bilgisini güncelle
+    async beat() {
+      q.touch.run(bootId, Date.now());
+    },
+    // Ölmüş sunuculardan kalan emanetleri iade et. Henüz ölü sayılmayanları "pending" olarak bildirir.
+    async sweepOrphans(staleMs) {
+      return tx(() => {
+        const limit = Date.now() - staleMs;
+        const rows = q.orphans.all(bootId, limit);
+        for (const r of rows) refund(Number(r.user_id));
+        q.deleteStaleInstances.run(bootId, limit);
+        return { refunded: rows.length, pending: Number(q.foreignEscrow.get(bootId).n) };
+      });
+    },
+    // Düzgün kapanış: kendi emanetlerini iade et, kaydını sil
+    async refundOwn() {
+      return tx(() => {
+        const rows = q.ownEscrow.all(bootId);
+        for (const r of rows) refund(Number(r.user_id));
+        q.deleteInstance.run(bootId);
+        return rows.length;
+      });
     },
   };
 }

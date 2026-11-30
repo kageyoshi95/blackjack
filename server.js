@@ -1,14 +1,15 @@
 /*
- * Blackjack sunucusu (ek paket gerektirmez, sadece Node.js).
- *   Çalıştır:  node server/server.js   ->   http://localhost:3000
+ * Blackjack sunucusu.
+ *   Yerelde (SQLite):   node server/server.js            ->  http://localhost:3000
+ *   Canlıda (Postgres): DATABASE_URL=... node server/server.js
  */
 'use strict';
 
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
-const { openDb, createStore } = require('./db');
 const auth = require('./auth');
 const { createGameManager, publicRound, GameError, MIN_BET, BJ } = require('./botgame');
 const { createOnlineManager } = require('./table');
@@ -19,6 +20,9 @@ const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const MAX_FAILS = 5; // art arda hatalı şifre
 const LOCK_MS = 60 * 1000;
+
+const HEARTBEAT_MS = 5000; // "hayattayım" sinyali (sadece bahse konmuş jeton varken)
+const INSTANCE_STALE_MS = 20000; // bu süre sinyal gelmeyen sunucu ölü sayılır (Postgres)
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -50,22 +54,35 @@ function createApp(options) {
   const publicDir = path.resolve(opts.publicDir || path.join(__dirname, '..', 'public'));
   const secureCookies = !!opts.secureCookies;
   const trustProxy = !!opts.trustProxy;
+  const bootId = crypto.randomUUID();
 
-  const db = openDb(opts.dbFile || ':memory:');
-  const store = createStore(db);
+  // ---------- Veritabanı: dışarıdan verilen, Postgres (DATABASE_URL) ya da SQLite ----------
+  let store = opts.store;
+  const ownsStore = !store;
+  let usingPg = false;
+  if (!store && opts.databaseUrl) {
+    const { createPgStore, createPgPool } = require('./pgdb');
+    store = createPgStore(createPgPool(opts.databaseUrl), { bootId });
+    usingPg = true;
+  } else if (!store) {
+    const { openDb, createStore } = require('./db');
+    store = createStore(openDb(opts.dbFile || ':memory:'), { bootId });
+  } else {
+    usingPg = !!opts.storeIsRemote;
+  }
+  // Tek sunuculu yerel kullanımda (SQLite) başka sunucuların emaneti hemen ölü sayılır;
+  // Postgres'te eski/yeni sunucu kısa süre birlikte çalışabildiği için sinyal beklenir.
+  const staleMs = opts.instanceStaleMs !== undefined ? opts.instanceStaleMs : usingPg ? INSTANCE_STALE_MS : 0;
+
   const games = createGameManager();
   const online = createOnlineManager({
     store,
     timing: opts.onlineTiming,
     shoeFactory: opts.shoeFactory,
     // Masa her güncellendiğinde oyuncuya güncel jeton/istatistik de gönderilir
-    payload: (userId, tableView) => ({ user: publicUser(store.findUserById(userId)), table: tableView }),
+    payload: (userId, tableView, userRow) => ({ user: userRow ? publicUser(userRow) : null, table: tableView }),
   });
-  const fails = new Map(); // "ip|kullanıcı" -> { count, until }
-
-  store.purgeExpiredSessions();
-  // Sunucu önceki çalışmada tur ortasında kapandıysa, masadaki bahisler oyunculara iade edilir
-  const refundedAtStart = store.refundAllEscrow();
+  const fails = new Map(); // kullanıcı adı -> { count, until }
 
   // ---------- Yardımcılar ----------
 
@@ -126,29 +143,29 @@ function createApp(options) {
     );
   }
 
-  function startSession(ctx, userId) {
+  async function startSession(ctx, userId) {
     const token = auth.newToken();
-    store.createSession(userId, auth.sha256(token), Date.now() + SESSION_MS);
+    await store.createSession(userId, auth.sha256(token), Date.now() + SESSION_MS);
     ctx.setCookie = cookieString(token, SESSION_MS / 1000);
   }
 
-  function requireUser(ctx) {
+  async function requireUser(ctx) {
     const token = auth.parseCookies(ctx.req.headers.cookie).sid;
-    const user = token ? store.findUserBySession(auth.sha256(token)) : null;
+    const user = token ? await store.findUserBySession(auth.sha256(token)) : null;
     if (!user) throw new HttpError(401, 'Giriş gerekli.');
     return user;
   }
 
   // Tur bittiyse jeton ve istatistikleri tek seferde veritabanına yaz
-  function settleIfNeeded(user, round) {
+  async function settleIfNeeded(user, round) {
     if (round && round.phase === 'finished' && !round.settled) {
       round.settled = true;
-      store.applyRound(user.id, round.extraChips + round.payout, BJ.roundOutcome(round));
+      await store.applyRound(user.id, round.extraChips + round.payout, BJ.roundOutcome(round));
     }
   }
 
-  function state(userId, round) {
-    const u = store.findUserById(userId);
+  async function state(userId, round) {
+    const u = await store.findUserById(userId);
     return { user: publicUser(u), round: publicRound(round), tableId: online.tableOf(userId) };
   }
 
@@ -159,16 +176,16 @@ function createApp(options) {
       const { username, password } = ctx.body;
       const err = auth.validateUsername(username) || auth.validatePassword(password);
       if (err) throw new HttpError(400, err);
-      if (store.findUserByName(username)) throw new HttpError(409, 'Bu kullanıcı adı alınmış.');
+      if (await store.findUserByName(username)) throw new HttpError(409, 'Bu kullanıcı adı alınmış.');
 
       const { salt, hash } = await auth.hashPassword(password);
       let id;
       try {
-        id = store.createUser({ username, passSalt: salt, passHash: hash, chips: START_CHIPS });
+        id = await store.createUser({ username, passSalt: salt, passHash: hash, chips: START_CHIPS });
       } catch (e) {
         throw new HttpError(409, 'Bu kullanıcı adı alınmış.');
       }
-      startSession(ctx, id);
+      await startSession(ctx, id);
       ctx.status = 201;
       return state(id, null);
     },
@@ -178,13 +195,14 @@ function createApp(options) {
       if (typeof username !== 'string' || typeof password !== 'string') {
         throw new HttpError(400, 'Kullanıcı adı ve şifre gerekli.');
       }
-      const key = clientIp(ctx.req) + '|' + username.toLowerCase();
+      // Kilit kullanıcı adına bağlı: arkadaki sunucu IP'yi sahte gösterse bile bir hesaba dakikada en çok 5 deneme yapılır
+      const key = username.toLowerCase();
       const rec = fails.get(key);
       if (rec && rec.until > Date.now()) {
         throw new HttpError(429, 'Çok fazla hatalı deneme. Biraz bekleyip tekrar dene.');
       }
 
-      const user = store.findUserByName(username);
+      const user = await store.findUserByName(username);
       const ok = user
         ? await auth.verifyPassword(password, user.pass_salt, user.pass_hash)
         : await auth.fakeVerify(password);
@@ -195,32 +213,33 @@ function createApp(options) {
         if (rec && rec.until && rec.until <= Date.now()) count = 0;
         count += 1;
         fails.set(key, { count, until: count >= MAX_FAILS ? Date.now() + LOCK_MS : 0 });
+        if (fails.size > 5000) fails.clear(); // bellek şişmesin
         throw new HttpError(401, 'Kullanıcı adı veya şifre hatalı.');
       }
       fails.delete(key);
-      startSession(ctx, user.id);
+      await startSession(ctx, user.id);
       return state(user.id, games.activeRound(user.id));
     },
 
     'POST /api/logout': async (ctx) => {
       try {
-        online.leave(requireUser(ctx).id); // masadaysa koltuğu boşalt
+        await online.leave((await requireUser(ctx)).id); // masadaysa koltuğu boşalt
       } catch (e) {
         /* zaten girişli değil */
       }
       const token = auth.parseCookies(ctx.req.headers.cookie).sid;
-      if (token) store.deleteSession(auth.sha256(token));
+      if (token) await store.deleteSession(auth.sha256(token));
       ctx.setCookie = cookieString('', 0);
       return { ok: true };
     },
 
     'GET /api/me': async (ctx) => {
-      const user = requireUser(ctx);
+      const user = await requireUser(ctx);
       return state(user.id, games.activeRound(user.id));
     },
 
     'PUT /api/theme': async (ctx) => {
-      const user = requireUser(ctx);
+      const user = await requireUser(ctx);
       const t = ctx.body.theme;
       const hex = /^#[0-9a-fA-F]{6}$/;
       if (
@@ -234,62 +253,79 @@ function createApp(options) {
         throw new HttpError(400, 'Geçersiz tema.');
       }
       const clean = { preset: t.preset, felt: t.felt, accent: t.accent, back: t.back };
-      store.setTheme(user.id, JSON.stringify(clean));
+      await store.setTheme(user.id, JSON.stringify(clean));
+      online.refreshUser(user.id, await store.findUserById(user.id));
       return state(user.id, games.activeRound(user.id));
     },
 
     'POST /api/bot/deal': async (ctx) => {
-      const user = requireUser(ctx);
+      const user = await requireUser(ctx);
       if (online.tableOf(user.id)) throw new GameError('Online masadayken botla oynayamazsın. Önce masadan ayrıl.');
       const round = games.deal(user.id, user.chips, ctx.body.bet);
-      settleIfNeeded(user, round);
+      await settleIfNeeded(user, round);
       return state(user.id, round);
     },
 
     'POST /api/bot/action': async (ctx) => {
-      const user = requireUser(ctx);
+      const user = await requireUser(ctx);
       const round = games.act(user.id, ctx.body.action);
-      settleIfNeeded(user, round);
+      await settleIfNeeded(user, round);
       return state(user.id, round);
+    },
+
+    'GET /api/leaderboard': async (ctx) => {
+      const user = await requireUser(ctx);
+      const rows = await store.topPlayers(10);
+      return {
+        players: rows.map((r, i) => ({
+          rank: i + 1,
+          name: r.display_name,
+          chips: r.chips,
+          played: r.played,
+          won: r.won,
+          you: r.id === user.id,
+        })),
+      };
     },
 
     // ---- Online masalar ----
     'GET /api/online/tables': async (ctx) => {
-      const user = requireUser(ctx);
+      const user = await requireUser(ctx);
       return { tables: online.list(), tableId: online.tableOf(user.id) };
     },
 
     'POST /api/online/join': async (ctx) => {
-      const user = requireUser(ctx);
+      const user = await requireUser(ctx);
       const id = ctx.body.table;
       if (typeof id !== 'string' || !/^t[0-9]{1,3}$/.test(id)) throw new HttpError(400, 'Geçersiz masa.');
       if (games.activeRound(user.id)) throw new GameError('Devam eden bot turunu bitir, sonra masaya katıl.');
-      online.join(user.id, user.display_name, id);
+      await online.join(user, id);
       return { tableId: online.tableOf(user.id) };
     },
 
     'POST /api/online/leave': async (ctx) => {
-      online.leave(requireUser(ctx).id);
+      await online.leave((await requireUser(ctx)).id);
       return { ok: true };
     },
 
     'POST /api/online/bet': async (ctx) => {
-      const user = requireUser(ctx);
-      online.bet(user.id, ctx.body.amount);
+      const user = await requireUser(ctx);
+      await online.bet(user.id, ctx.body.amount);
       return { ok: true };
     },
 
     'POST /api/online/action': async (ctx) => {
-      const user = requireUser(ctx);
-      online.act(user.id, ctx.body.action);
+      const user = await requireUser(ctx);
+      await online.act(user.id, ctx.body.action);
       return { ok: true };
     },
 
     'POST /api/bot/refill': async (ctx) => {
-      const user = requireUser(ctx);
+      const user = await requireUser(ctx);
+      if (online.tableOf(user.id)) throw new GameError('Masadayken jeton yenilenemez. Önce masadan ayrıl.');
       if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
       if (user.chips >= MIN_BET) throw new GameError('Jetonun yeterli, yenilemeye gerek yok.');
-      store.setChips(user.id, user.chips + REFILL_CHIPS);
+      await store.setChips(user.id, user.chips + REFILL_CHIPS);
       return state(user.id, null);
     },
   };
@@ -348,9 +384,9 @@ function createApp(options) {
 
   // ---------- Canlı masa akışı (SSE) ----------
 
-  function handleStream(req, res) {
+  async function handleStream(req, res) {
     if (req.method !== 'GET') throw new HttpError(405, 'İzin verilmeyen yöntem.');
-    const user = requireUser({ req });
+    const user = await requireUser({ req });
     if (!online.tableOf(user.id)) throw new HttpError(409, 'Bir masada değilsin.');
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -369,7 +405,13 @@ function createApp(options) {
 
     const pathname = new URL(req.url, 'http://localhost').pathname;
     let work;
-    if (pathname === '/api/online/stream') work = Promise.resolve().then(() => handleStream(req, res));
+    if (pathname === '/healthz') {
+      // Barındırma servisinin "ayaktayım mı" kontrolü (veritabanına dokunmaz)
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('ok');
+      return;
+    }
+    if (pathname === '/api/online/stream') work = handleStream(req, res);
     else if (pathname.startsWith('/api/')) work = handleApi(req, res, pathname);
     else work = Promise.resolve().then(() => serveStatic(req, res, pathname));
 
@@ -391,21 +433,59 @@ function createApp(options) {
     });
   });
 
-  // Açık canlı bağlantılar sunucunun kapanmasını engellemesin
+  // ---------- Açılış hazırlığı, "hayattayım" sinyali, ölü sunucu temizliği ----------
+
+  let timers = [];
+  server.refundedAtStart = 0;
+
+  async function sweep() {
+    const r = await store.sweepOrphans(staleMs);
+    server.refundedAtStart += r.refunded;
+    // Henüz ölü sayılmayan başka sunucu emanetleri varsa, süre dolunca tekrar bak
+    if (r.pending > 0) {
+      const t = setTimeout(() => sweep().catch((e) => console.error('Emanet taraması hatası:', e)), staleMs + 1000);
+      if (t.unref) t.unref();
+      timers.push(t);
+    }
+  }
+
+  server.ready = (async () => {
+    await store.init();
+    await store.purgeExpiredSessions();
+    await sweep(); // önceki çalışmadan kalan yarım tur bahislerini iade et
+    const hb = setInterval(() => {
+      if (online.hasStakes()) store.beat().catch((e) => console.error('Sinyal hatası:', e.message));
+    }, opts.heartbeatMs || HEARTBEAT_MS);
+    if (hb.unref) hb.unref();
+    timers.push(hb);
+  })();
+
+  // Çökme benzetimi / hızlı kapanış: bağlantıları keser, iade YAPMAZ (sunucu ölmüş gibi)
   const origClose = server.close.bind(server);
   server.close = (cb) => {
+    timers.forEach((t) => clearTimeout(t) || clearInterval(t));
+    timers = [];
     online.shutdown();
     if (server.closeAllConnections) server.closeAllConnections();
     return origClose(cb);
   };
 
-  server.on('close', () => {
+  // Düzgün kapanış: kendi emanetlerini iade et, sonra kapan (güncelleme / SIGTERM)
+  server.shutdown = async () => {
     try {
-      db.close();
-    } catch (e) {}
+      online.shutdown();
+      await server.ready.catch(() => {});
+      await store.refundOwn();
+    } catch (e) {
+      console.error('Kapanışta iade hatası:', e);
+    }
+    await new Promise((resolve) => server.close(resolve));
+  };
+
+  server.on('close', () => {
+    if (ownsStore) store.close();
   });
 
-  server.refundedAtStart = refundedAtStart;
   return server;
 }
 
@@ -414,26 +494,37 @@ module.exports = { createApp };
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const host = process.env.HOST || '127.0.0.1';
+  const databaseUrl = process.env.DATABASE_URL || '';
   const dbFile = process.env.BJ_DB || path.join(__dirname, '..', 'data', 'blackjack.db');
-  fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+  if (!databaseUrl) fs.mkdirSync(path.dirname(dbFile), { recursive: true });
 
   const server = createApp({
     dbFile,
+    databaseUrl,
     secureCookies: process.env.SECURE_COOKIES === '1',
     trustProxy: process.env.TRUST_PROXY === '1',
   });
-  server.listen(port, host, () => {
-    console.log('Blackjack çalışıyor: http://' + (host === '0.0.0.0' ? 'localhost' : host) + ':' + port);
-    if (server.refundedAtStart > 0) {
-      console.log(server.refundedAtStart + ' oyuncunun yarım kalan masa bahsi iade edildi.');
-    }
-  });
+
+  server.ready
+    .then(() => {
+      server.listen(port, host, () => {
+        console.log('Blackjack çalışıyor: http://' + (host === '0.0.0.0' ? 'localhost' : host) + ':' + port);
+        console.log('Veritabanı: ' + (databaseUrl ? 'Postgres' : 'SQLite (' + dbFile + ')'));
+        if (server.refundedAtStart > 0) {
+          console.log(server.refundedAtStart + ' oyuncunun yarım kalan masa bahsi iade edildi.');
+        }
+      });
+    })
+    .catch((err) => {
+      console.error('Sunucu başlatılamadı:', err);
+      process.exit(1);
+    });
 
   // Barındırma servisi sunucuyu kapatırken (güncelleme vb.) düzgünce kapan
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.on(sig, () => {
-      server.close(() => process.exit(0));
-      setTimeout(() => process.exit(0), 3000).unref();
+      server.shutdown().finally(() => process.exit(0));
+      setTimeout(() => process.exit(0), 5000).unref();
     });
   }
 }
