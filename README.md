@@ -2,6 +2,24 @@
 
 Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karşı tek kişilik mod ve 5 kişilik online masalar var.
 
+**Canlı demo:** https://blackjack-dw47.onrender.com
+
+> Ücretsiz barındırma kullanıldığı için site bir süre kullanılmazsa uyur, ilk açılış yaklaşık 1 dakika sürebilir.
+
+## Ekran görüntüleri
+
+| Ana sayfa | Bota karşı |
+|---|---|
+| ![Ana sayfa](docs/screenshots/ana-sayfa.png) | ![Bota karşı](docs/screenshots/bota-karsi.png) |
+
+| Online masa | İstatistikler |
+|---|---|
+| ![Online masa](docs/screenshots/online-masa.png) | ![İstatistikler](docs/screenshots/istatistikler.png) |
+
+| Tema | Giriş |
+|---|---|
+| ![Tema](docs/screenshots/tema.png) | ![Giriş](docs/screenshots/giris.png) |
+
 ## Özellikler
 
 - Kullanıcı adı ve şifre ile kayıt / giriş
