@@ -120,7 +120,10 @@
     <section id="view-table" class="view hidden">
       <div class="table-head">
         <strong id="t-name">Masa</strong>
-        <button class="btn small ghost" id="t-leave" type="button">Masadan ayrıl</button>
+        <div class="table-head-btns">
+          <button class="btn small chat-toggle" id="chat-toggle" type="button">💬 Sohbet <span id="chat-unread" class="count hidden">0</span></button>
+          <button class="btn small ghost" id="t-leave" type="button">Masadan ayrıl</button>
+        </div>
       </div>
       <div class="table">
         <div class="zone">
@@ -149,7 +152,8 @@
         </div>
       </div>
 
-      <div class="chat">
+      <div class="chat" id="chat">
+        <button class="btn small ghost chat-close" id="chat-close" type="button">Kapat ✕</button>
         <div class="chat-log" id="chat-log"></div>
         <form class="chat-form" id="chat-form" autocomplete="off">
           <input id="chat-input" type="text" maxlength="200" placeholder="Masaya mesaj yaz…" />

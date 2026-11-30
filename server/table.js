@@ -24,6 +24,7 @@ const MAX_SEATS = 5;
 const CHAT_MAX = 200; // mesaj uzunluğu
 const CHAT_KEEP = 30; // hatırlanan mesaj sayısı
 const CHAT_GAP_MS = 800; // iki mesaj arası en az süre
+const CHAT_TTL_MS = 30 * 60 * 1000; // bundan eski mesajlar yeni gelene gösterilmez
 const MIN_BET = 10;
 const MAX_BET = 1000000;
 const MAX_HANDS = 4;
@@ -161,6 +162,7 @@ class Table {
         if (this.phase === 'betting' && seat.bet > 0) await this.store.refundEscrow(userId);
         this.seats[idx] = null;
         if (this.playerCount() === 0) {
+          this.chat = []; // masa boşaldı: sohbet sıfırlanır
           this.clearTimer();
           this.phase = 'betting';
           this.dealer = [];
@@ -207,11 +209,16 @@ class Table {
     });
     // Yeni bağlanana önceki mesajları gönder
     try {
-      res.write('event: chatlog\ndata: ' + JSON.stringify(this.chat) + '\n\n');
+      res.write('event: chatlog\ndata: ' + JSON.stringify(this.recentChat()) + '\n\n');
     } catch (e) {
       this.clients.delete(client);
     }
     this.broadcast();
+  }
+
+  recentChat() {
+    const limit = Date.now() - CHAT_TTL_MS;
+    return this.chat.filter((m) => m.at > limit);
   }
 
   // Masa sohbeti: veritabanına yazılmaz, sadece masadakilere yayınlanır
@@ -365,6 +372,7 @@ class Table {
       s.net = null;
     }
     if (this.playerCount() === 0) {
+      this.chat = [];
       this.broadcast();
       return;
     }

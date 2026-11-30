@@ -397,3 +397,61 @@ h1 { margin: 0 0 16px; font-size: 1.6rem; }
 .chat-msg strong { color: var(--accent, #f4c04a); }
 .chat-form { display: flex; gap: 8px; }
 .chat-form input { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.15); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }
+
+.table-head-btns { display: flex; gap: 8px; align-items: center; }
+.chat-toggle, .chat-close { display: none; }
+.count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--red, #e5534b); color: #fff; font-size: 0.75rem; text-align: center; }
+.count.hidden { display: none; }
+
+/* Telefon: masa küçülür, bahis/hamle paneli ekranın altında sabit kalır, sohbet alttan açılır */
+@media (max-width: 600px) {
+  .table { min-height: 0; padding: 10px 8px 12px; gap: 8px; border-width: 4px; border-radius: 20px; }
+  .zone-title { margin-bottom: 6px; font-size: 0.8rem; }
+  .cards { min-height: 0; gap: 6px; }
+  .card { width: 46px; height: 66px; border-radius: 6px; }
+  .card .c-top, .card .c-bottom { font-size: 0.85rem; top: 4px; left: 5px; }
+  .card .c-bottom { top: auto; left: auto; bottom: 4px; right: 5px; }
+  .card .c-suit { font-size: 1.3rem; }
+  .message { font-size: 1rem; min-height: 1.3em; }
+  .hand { padding: 6px 8px 8px; min-width: 0; }
+  .seats { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .seat { min-height: 0; padding: 6px 4px; border-radius: 10px; }
+  .seat-name { font-size: 0.75rem; margin-bottom: 4px; }
+  .cards.small .card { width: 32px; height: 46px; }
+  .cards.small .c-top, .cards.small .c-bottom { font-size: 0.65rem; }
+  .cards.small .c-suit { font-size: 0.95rem; }
+  .table-head { margin-bottom: 6px; }
+
+  .panel { margin-top: 8px; padding: 10px; gap: 8px; border-radius: 14px; }
+  #bet-panel, #action-panel, #t-bet-panel, #t-action-panel {
+    position: sticky;
+    bottom: 8px;
+    z-index: 10;
+    box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.45);
+  }
+  .bet-line { font-size: 0.95rem; }
+  .chip-row { gap: 6px; }
+  .chip { width: 44px; height: 44px; border-width: 3px; font-size: 0.8rem; }
+  .btn-row { gap: 6px; }
+  .footer-info { display: none; }
+
+  .chat-toggle, .chat-close { display: inline-flex; }
+  .chat { display: none; }
+  .chat.open {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    margin: 0;
+    max-width: none;
+    padding: 10px;
+    background: var(--panel, #15221b);
+    border-top: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.6);
+  }
+  .chat.open .chat-log { height: 32vh; }
+  .chat-close { align-self: flex-end; }
+  .chat-form input { font-size: 16px; } /* iPhone yazarken yakınlaştırmasın */
+}

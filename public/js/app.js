@@ -610,6 +610,22 @@
   }
 
   // Sohbet mesajı: her zaman textContent ile eklenir (HTML olarak yorumlanmaz)
+  function bumpUnread() {
+    const c = $('chat-unread');
+    c.textContent = String((Number(c.textContent) || 0) + 1);
+    c.classList.remove('hidden');
+  }
+
+  function setChatOpen(open) {
+    $('chat').classList.toggle('open', open);
+    if (open) {
+      $('chat-unread').textContent = '0';
+      $('chat-unread').classList.add('hidden');
+      const log = $('chat-log');
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
   function addChatMessage(m) {
     const log = $('chat-log');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -617,11 +633,14 @@
     row.appendChild(el('strong', null, m.name + ': '));
     row.appendChild(document.createTextNode(m.text));
     log.appendChild(row);
+    if (!$('chat').classList.contains('open')) bumpUnread();
     while (log.children.length > 50) log.removeChild(log.firstChild);
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
 
   function leaveToLobby(message) {
+    setChatOpen(false);
+    $('chat-log').replaceChildren();
     closeStream();
     online.view = null;
     state.tableId = null;
@@ -899,6 +918,8 @@
       renderGame();
     });
     $('btn-deal').addEventListener('click', startRound);
+    $('chat-toggle').addEventListener('click', () => setChatOpen(!$('chat').classList.contains('open')));
+    $('chat-close').addEventListener('click', () => setChatOpen(false));
     $('chat-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const input = $('chat-input');

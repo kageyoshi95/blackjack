@@ -453,3 +453,19 @@ test('sohbet: masadakilere gider, geçmiş yeni gelene verilir, sınırlar uygul
   await assert.rejects(async () => t.mgr.chat(t.users.disarida, 'selam'), /masada değilsin/);
   await t.finish();
 });
+
+test('sohbet: masa boşalınca sıfırlanır, yeni gelen eski mesajları görmez', async () => {
+  const t = await setup(['10', '10', '9', '7']);
+  await t.addUser('ali');
+  await t.addUser('veli');
+  await t.join('ali');
+  t.connect('ali');
+  t.mgr.chat(t.users.ali, 'eski mesaj');
+  await t.mgr.leave(t.users.ali); // masa boşaldı
+
+  await t.join('veli');
+  const res = t.connect('veli');
+  const hist = JSON.parse(res.writes.find((x) => x.startsWith('event: chatlog')).split('data: ')[1]);
+  assert.strictEqual(hist.length, 0);
+  await t.finish();
+});
