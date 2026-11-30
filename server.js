@@ -329,6 +329,12 @@ function createApp(options) {
       return { ok: true };
     },
 
+    'POST /api/online/chat': async (ctx) => {
+      const user = await requireUser(ctx);
+      online.chat(user.id, ctx.body.text);
+      return { ok: true };
+    },
+
     'POST /api/online/action': async (ctx) => {
       const user = await requireUser(ctx);
       await online.act(user.id, ctx.body.action);

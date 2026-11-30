@@ -8,9 +8,12 @@
  *   dealer   -> krupiye kapalı kartı açar, 17'ye kadar çeker
  *   results  -> ödemeler yapılır, kısa süre sonra yeni bahis turu
  *
- * Jetonlar: bahis yapıldığı anda veritabanından düşülür, tur sonunda kazanç eklenir.
+ * Jetonlar: bahis yapıldığı anda veritabanından düşülür ve "emanete" alınır, tur sonunda kazanç eklenir.
  * Böylece aynı jeton iki yerde (bot modu / başka masa) harcanamaz.
- * Tarayıcıya sadece o anda görmesi gereken bilgi gider (krupiyenin kapalı kartı gizli).
+ *
+ * Veritabanı işlemleri beklemeyi gerektirdiği için (async), bir masadaki tüm işlemler
+ * (oyuncu hamleleri VE zamanlayıcılar) tek bir sıraya (exec) dizilir. Böylece iki işlem
+ * aynı anda masanın durumunu değiştiremez.
  */
 'use strict';
 
@@ -18,6 +21,9 @@ const BJ = require('../public/js/engine.js');
 const { GameError } = require('./botgame');
 
 const MAX_SEATS = 5;
+const CHAT_MAX = 200; // mesaj uzunluğu
+const CHAT_KEEP = 30; // hatırlanan mesaj sayısı
+const CHAT_GAP_MS = 800; // iki mesaj arası en az süre
 const MIN_BET = 10;
 const MAX_BET = 1000000;
 const MAX_HANDS = 4;
@@ -56,22 +62,43 @@ class Table {
     this.turnSeat = -1;
     this.deadline = 0;
     this.timer = null;
+    this.token = 0; // her zamanlayıcı değişiminde artar; eski zamanlayıcılar işlem yapmaz
+    this.queue = Promise.resolve();
     this.round = 0;
+    this.chat = []; // son mesajlar (bellekte; sunucu yeniden başlarsa sıfırlanır)
+    this.chatSeq = 0;
   }
 
-  // ---------- Yardımcılar ----------
+  // ---------- Sıralı işlem kuyruğu ----------
+
+  // İşlemleri sırayla çalıştırır. Hata, işlemi isteyene iletilir; kuyruk devam eder.
+  exec(fn) {
+    const run = this.queue.then(fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
 
   setTimer(fn, ms) {
     clearTimeout(this.timer);
-    this.timer = setTimeout(fn, ms);
+    const tok = ++this.token;
+    this.timer = setTimeout(() => {
+      if (tok !== this.token) return;
+      this.exec(async () => {
+        if (tok !== this.token) return; // beklerken başka bir şey oldu
+        await fn();
+      }).catch((err) => console.error('Masa hatası (' + this.name + '):', err));
+    }, ms);
     if (this.timer.unref) this.timer.unref();
   }
 
   clearTimer() {
     clearTimeout(this.timer);
     this.timer = null;
+    this.token++;
     this.deadline = 0;
   }
+
+  // ---------- Yardımcılar ----------
 
   seatOf(userId) {
     return this.seats.find((s) => s && s.userId === userId) || null;
@@ -81,69 +108,81 @@ class Table {
     return this.seats.filter(Boolean).length;
   }
 
+  // Oyuncunun bilinen jetonu (veritabanından en son dönen satır)
   chipsOf(seat) {
-    const u = this.store.findUserById(seat.userId);
-    return u ? u.chips : 0;
+    return seat.user.chips;
+  }
+
+  // Bahse konmuş, henüz sonuçlanmamış jeton var mı? (sunucu "hayattayım" sinyali için)
+  hasStakes() {
+    return this.phase !== 'results' && this.seats.some((s) => s && s.bet > 0);
+  }
+
+  refreshUser(userId, row) {
+    const seat = this.seatOf(userId);
+    if (seat && row) seat.user = row;
   }
 
   // ---------- Oyuncu girişi / çıkışı ----------
 
-  join(userId, name) {
-    if (this.seatOf(userId)) return;
-    const idx = this.seats.indexOf(null);
-    if (idx < 0) throw new GameError('Masa dolu.');
-    this.seats[idx] = {
-      userId,
-      name,
-      connected: false,
-      disconnectedAt: Date.now(),
-      bet: 0,
-      hands: [],
-      active: 0,
-      left: false,
-      net: null,
-    };
-    if (this.phase === 'betting' && !this.timer) this.startBetting();
-    else this.broadcast();
+  join(user) {
+    return this.exec(async () => {
+      if (this.seatOf(user.id)) return;
+      const idx = this.seats.indexOf(null);
+      if (idx < 0) throw new GameError('Masa dolu.');
+      this.seats[idx] = {
+        userId: user.id,
+        name: user.display_name,
+        user,
+        connected: false,
+        disconnectedAt: Date.now(),
+        bet: 0,
+        hands: [],
+        active: 0,
+        left: false,
+        net: null,
+      };
+      if (this.phase === 'betting' && !this.timer) this.startBetting();
+      else this.broadcast();
+    });
   }
 
   leave(userId) {
-    const idx = this.seats.findIndex((s) => s && s.userId === userId);
-    if (idx < 0) return;
-    const seat = this.seats[idx];
-
-    if (this.phase === 'betting' || !seat.hands.length) {
-      // Bahis yapıldıysa ama tur başlamadıysa iade edilir
-      if (this.phase === 'betting' && seat.bet > 0) this.store.refundEscrow(userId);
-      this.seats[idx] = null;
+    return this.exec(async () => {
+      const idx = this.seats.findIndex((s) => s && s.userId === userId);
+      if (idx < 0) return;
+      const seat = this.seats[idx];
       this.clients.forEach((c) => {
         if (c.userId === userId) this.dropClient(c);
       });
-      if (this.playerCount() === 0) {
-        this.clearTimer();
-        this.phase = 'betting';
-        this.dealer = [];
-        this.dealerHidden = true;
-        this.turnSeat = -1;
-      } else if (this.phase === 'betting') {
-        this.checkAllBet();
-      }
-      this.broadcast();
-      return;
-    }
 
-    // Tur sürerken ayrılan: eller otomatik "stand" olur, ödeme yine yapılır, koltuk tur sonunda boşalır
-    seat.left = true;
-    seat.connected = false;
-    this.clients.forEach((c) => {
-      if (c.userId === userId) this.dropClient(c);
+      if (this.phase === 'betting' || !seat.hands.length) {
+        // Bahis yapıldıysa ama tur başlamadıysa iade edilir
+        if (this.phase === 'betting' && seat.bet > 0) await this.store.refundEscrow(userId);
+        this.seats[idx] = null;
+        if (this.playerCount() === 0) {
+          this.clearTimer();
+          this.phase = 'betting';
+          this.dealer = [];
+          this.dealerHidden = true;
+          this.turnSeat = -1;
+        } else if (this.phase === 'betting') {
+          this.checkAllBet();
+        }
+        this.broadcast();
+        return;
+      }
+
+      // Tur sürerken ayrılan: eller otomatik "stand" olur, ödeme yine yapılır, koltuk tur sonunda boşalır
+      seat.left = true;
+      seat.connected = false;
+      if (this.phase === 'playing' && this.turnSeat === idx) {
+        seat.hands.forEach((h) => (h.done = true));
+        this.nextTurn(idx);
+      } else {
+        this.broadcast();
+      }
     });
-    if (this.phase === 'playing' && this.turnSeat === idx) {
-      seat.hands.forEach((h) => (h.done = true));
-      this.nextTurn(idx);
-    } else {
-      this.broadcast();
-    }
   }
 
   // ---------- Bağlantılar (SSE) ----------
@@ -160,11 +199,43 @@ class Table {
       if (s && ![...this.clients].some((c) => c.userId === userId)) {
         s.connected = false;
         s.disconnectedAt = Date.now();
-        if (this.phase === 'betting') this.checkAllBet();
-        this.broadcast();
+        this.exec(async () => {
+          if (this.phase === 'betting') this.checkAllBet();
+          this.broadcast();
+        }).catch(() => {});
       }
     });
+    // Yeni bağlanana önceki mesajları gönder
+    try {
+      res.write('event: chatlog\ndata: ' + JSON.stringify(this.chat) + '\n\n');
+    } catch (e) {
+      this.clients.delete(client);
+    }
     this.broadcast();
+  }
+
+  // Masa sohbeti: veritabanına yazılmaz, sadece masadakilere yayınlanır
+  sendChat(userId, text) {
+    const seat = this.seatOf(userId);
+    if (!seat) throw new GameError('Bu masada değilsin.');
+    if (typeof text !== 'string') throw new GameError('Geçersiz mesaj.');
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) throw new GameError('Mesaj boş olamaz.');
+    if (clean.length > CHAT_MAX) throw new GameError('Mesaj en fazla ' + CHAT_MAX + ' karakter olabilir.');
+    const now = Date.now();
+    if (seat.lastChat && now - seat.lastChat < CHAT_GAP_MS) throw new GameError('Çok hızlı yazıyorsun, biraz bekle.');
+    seat.lastChat = now;
+    const msg = { id: ++this.chatSeq, name: seat.name, text: clean, at: now };
+    this.chat.push(msg);
+    if (this.chat.length > CHAT_KEEP) this.chat.shift();
+    for (const c of [...this.clients]) {
+      try {
+        c.res.write('event: chat\ndata: ' + JSON.stringify(msg) + '\n\n');
+      } catch (e) {
+        this.clients.delete(c);
+      }
+    }
+    return msg;
   }
 
   dropClient(client) {
@@ -177,7 +248,8 @@ class Table {
   broadcast() {
     for (const c of this.clients) {
       try {
-        const payload = this.deps.payload(c.userId, this.view(c.userId));
+        const seat = this.seatOf(c.userId);
+        const payload = this.deps.payload(c.userId, this.view(c.userId), seat ? seat.user : null);
         c.res.write('event: state\ndata: ' + JSON.stringify(payload) + '\n\n');
       } catch (e) {
         this.clients.delete(c);
@@ -244,17 +316,21 @@ class Table {
   // ---------- Bahis ----------
 
   bet(userId, amount) {
-    const seat = this.seatOf(userId);
-    if (!seat) throw new GameError('Bu masada değilsin.');
-    if (this.phase !== 'betting') throw new GameError('Şu an bahis yapılamaz.');
-    if (seat.bet > 0) throw new GameError('Bu tur için zaten bahis yaptın.');
-    if (!Number.isInteger(amount) || amount < MIN_BET || amount > MAX_BET) {
-      throw new GameError('Geçersiz bahis (en az ' + MIN_BET + ' jeton).');
-    }
-    if (!this.store.stake(userId, amount)) throw new GameError('Yeterli jetonun yok.');
-    seat.bet = amount;
-    this.broadcast();
-    this.checkAllBet();
+    return this.exec(async () => {
+      const seat = this.seatOf(userId);
+      if (!seat) throw new GameError('Bu masada değilsin.');
+      if (this.phase !== 'betting') throw new GameError('Şu an bahis yapılamaz.');
+      if (seat.bet > 0) throw new GameError('Bu tur için zaten bahis yaptın.');
+      if (!Number.isInteger(amount) || amount < MIN_BET || amount > MAX_BET) {
+        throw new GameError('Geçersiz bahis (en az ' + MIN_BET + ' jeton).');
+      }
+      const row = await this.store.stake(userId, amount);
+      if (!row) throw new GameError('Yeterli jetonun yok.');
+      seat.user = row;
+      seat.bet = amount;
+      this.broadcast();
+      this.checkAllBet();
+    });
   }
 
   // Bahis yapabilecek herkes bahis yaptıysa süreyi beklemeden başla
@@ -374,9 +450,9 @@ class Table {
 
   startTurnTimer() {
     this.deadline = Date.now() + this.t.turnMs;
-    this.setTimer(() => {
+    this.setTimer(async () => {
       const s = this.seats[this.turnSeat];
-      if (this.phase === 'playing' && s) this.apply(s, 'stand');
+      if (this.phase === 'playing' && s) await this.apply(s, 'stand');
     }, this.t.turnMs);
   }
 
@@ -402,27 +478,33 @@ class Table {
   }
 
   act(userId, kind) {
-    const seat = this.seatOf(userId);
-    if (!seat) throw new GameError('Bu masada değilsin.');
-    if (this.phase !== 'playing' || this.seats[this.turnSeat] !== seat) throw new GameError('Sıra sende değil.');
-    if (!this.actionsFor(seat)[kind]) throw new GameError('Bu hamle şu an yapılamaz.');
-    this.apply(seat, kind);
+    return this.exec(async () => {
+      const seat = this.seatOf(userId);
+      if (!seat) throw new GameError('Bu masada değilsin.');
+      if (this.phase !== 'playing' || this.seats[this.turnSeat] !== seat) throw new GameError('Sıra sende değil.');
+      if (!this.actionsFor(seat)[kind]) throw new GameError('Bu hamle şu an yapılamaz.');
+      await this.apply(seat, kind);
+    });
   }
 
-  apply(seat, kind) {
+  async apply(seat, kind) {
     const h = seat.hands[seat.active];
     if (kind === 'hit') {
       h.cards.push(this.shoe.draw());
     } else if (kind === 'stand') {
       h.done = true;
     } else if (kind === 'double') {
-      if (!this.store.stake(seat.userId, h.bet)) throw new GameError('Yeterli jetonun yok.');
+      const row = await this.store.stake(seat.userId, h.bet);
+      if (!row) throw new GameError('Yeterli jetonun yok.');
+      seat.user = row;
       h.bet *= 2;
       h.doubled = true;
       h.cards.push(this.shoe.draw());
       h.done = true;
     } else if (kind === 'split') {
-      if (!this.store.stake(seat.userId, h.bet)) throw new GameError('Yeterli jetonun yok.');
+      const row = await this.store.stake(seat.userId, h.bet);
+      if (!row) throw new GameError('Yeterli jetonun yok.');
+      seat.user = row;
       const second = newHand(h.bet);
       second.cards.push(h.cards.pop());
       h.fromSplit = true;
@@ -453,19 +535,19 @@ class Table {
     const needsDraw = this.seats.some((s) => s && s.hands.some((h) => !isBust(h) && !isNatural(h)));
     this.broadcast();
 
-    const step = () => {
+    const step = async () => {
       if (needsDraw && BJ.handValue(this.dealer).total < 17) {
         this.dealer.push(this.shoe.draw());
         this.broadcast();
         this.setTimer(step, this.t.dealerStepMs);
       } else {
-        this.finishRound();
+        await this.finishRound();
       }
     };
     this.setTimer(step, this.t.dealerStepMs);
   }
 
-  finishRound() {
+  async finishRound() {
     this.clearTimer();
     const dealerTotal = BJ.handValue(this.dealer).total;
     const dealerBJ = BJ.isBlackjack(this.dealer);
@@ -504,7 +586,12 @@ class Table {
         payout += h.payout;
       }
       s.net = payout - staked;
-      this.store.settle(s.userId, payout, s.net > 0 ? 'win' : s.net < 0 ? 'lose' : 'push');
+      try {
+        s.user = await this.store.settle(s.userId, payout, s.net > 0 ? 'win' : s.net < 0 ? 'lose' : 'push');
+      } catch (e) {
+        // Bu oyuncunun ödemesi yazılamadı: emanet duruyor, sunucu yeniden başlarsa iade edilir. Diğerlerini aksatma.
+        console.error('Ödeme yazılamadı (kullanıcı ' + s.userId + '):', e);
+      }
     }
 
     this.phase = 'results';
@@ -556,28 +643,31 @@ function createOnlineManager(options) {
     },
     tableOf: (userId) => (userTable.get(userId) ? userTable.get(userId).id : null),
     get: (id) => tables.get(id),
-    join(userId, name, tableId) {
+    hasStakes: () => [...tables.values()].some((t) => t.hasStakes()),
+    refreshUser(userId, row) {
+      const t = userTable.get(userId);
+      if (t) t.refreshUser(userId, row);
+    },
+    // user: veritabanındaki kullanıcı satırı (id, display_name, chips ...)
+    async join(user, tableId) {
       const t = tables.get(tableId);
       if (!t) throw new GameError('Böyle bir masa yok.');
-      const current = userTable.get(userId);
+      const current = userTable.get(user.id);
       if (current === t) return t.id;
-      if (t.playerCount() >= MAX_SEATS) throw new GameError('Masa dolu.');
-      if (current) {
-        current.leave(userId);
-        userTable.delete(userId);
-      }
-      t.join(userId, name);
-      userTable.set(userId, t);
+      await t.join(user); // masa doluysa burada hata verir, eski masadan çıkmayız
+      userTable.set(user.id, t);
+      if (current) await current.leave(user.id);
       return t.id;
     },
-    leave(userId) {
+    async leave(userId) {
       const t = userTable.get(userId);
       if (!t) return;
       userTable.delete(userId);
-      t.leave(userId);
+      await t.leave(userId);
     },
     bet: (userId, amount) => tableFor(userId).bet(userId, amount),
     act: (userId, kind) => tableFor(userId).act(userId, kind),
+    chat: (userId, text) => tableFor(userId).sendChat(userId, text),
     subscribe: (userId, res) => tableFor(userId).subscribe(userId, res),
     view: (userId) => tableFor(userId).view(userId),
     shutdown() {

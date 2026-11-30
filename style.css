@@ -389,3 +389,11 @@ h1 { margin: 0 0 16px; font-size: 1.6rem; }
 
 /* Günlük jeton */
 .btn.daily { margin: 0 0 16px; border-color: var(--accent); color: var(--accent); }
+
+/* Masa sohbeti */
+.chat { max-width: 720px; margin: 16px auto 0; display: flex; flex-direction: column; gap: 8px; }
+.chat-log { height: 130px; overflow-y: auto; padding: 8px 12px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; background: rgba(0, 0, 0, 0.2); font-size: 0.9em; }
+.chat-msg { padding: 2px 0; overflow-wrap: anywhere; }
+.chat-msg strong { color: var(--accent, #f4c04a); }
+.chat-form { display: flex; gap: 8px; }
+.chat-form input { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.15); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }

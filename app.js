@@ -586,11 +586,39 @@
       if (!data.table.you) return leaveToLobby('Masadan çıkarıldın.');
       if (state.view === 'table') renderTable();
     });
+    es.addEventListener('chatlog', (e) => {
+      try {
+        const log = $('chat-log');
+        log.replaceChildren();
+        JSON.parse(e.data).forEach(addChatMessage);
+      } catch (err) {
+        /* bozuk veri yoksay */
+      }
+    });
+    es.addEventListener('chat', (e) => {
+      try {
+        addChatMessage(JSON.parse(e.data));
+      } catch (err) {
+        /* bozuk veri yoksay */
+      }
+    });
     es.onerror = () => {
       // Bağlantı tamamen kapandıysa (ör. masada değiliz) lobiye dön; geçici kopmalarda tarayıcı kendi yeniden bağlanır
       if (es.readyState === EventSource.CLOSED) leaveToLobby('Masayla bağlantı koptu.');
     };
     online.tick = setInterval(updateTableMessage, 250);
+  }
+
+  // Sohbet mesajı: her zaman textContent ile eklenir (HTML olarak yorumlanmaz)
+  function addChatMessage(m) {
+    const log = $('chat-log');
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const row = el('div', 'chat-msg');
+    row.appendChild(el('strong', null, m.name + ': '));
+    row.appendChild(document.createTextNode(m.text));
+    log.appendChild(row);
+    while (log.children.length > 50) log.removeChild(log.firstChild);
+    if (atBottom) log.scrollTop = log.scrollHeight;
   }
 
   function leaveToLobby(message) {
@@ -871,6 +899,18 @@
       renderGame();
     });
     $('btn-deal').addEventListener('click', startRound);
+    $('chat-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const input = $('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      try {
+        await Api.tableChat(text);
+      } catch (e) {
+        toast(e.message);
+      }
+    });
     $('btn-daily').addEventListener('click', async () => {
       if (state.busy || state.pending) return;
       state.pending = true;

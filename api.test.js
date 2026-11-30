@@ -474,3 +474,13 @@ test('günlük jeton: gün başına bir kez, ertesi gün yeniden, masadayken al�
     await backend.close();
   }
 });
+
+test('sohbet: masada olmayan yazamaz, masadaki yazar', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Sohbetci');
+    assert.strictEqual((await c.req('POST', '/api/online/chat', { text: 'selam' })).status, 400);
+    await c.req('POST', '/api/online/join', { table: 't1' });
+    assert.strictEqual((await c.req('POST', '/api/online/chat', { text: '<b>selam</b>' })).status, 200);
+    assert.strictEqual((await client(base).req('POST', '/api/online/chat', { text: 'x' })).status, 401);
+  }));
