@@ -440,3 +440,37 @@ test('liderlik tablosu: giriş ister, sıralar ve kendini işaretler', () =>
     assert.strictEqual(r.json.players.find((p) => p.you).name, 'Birinci');
     assert.ok(r.json.players[0].chips >= r.json.players[1].chips);
   }));
+
+test('günlük jeton: gün başına bir kez, ertesi gün yeniden, masadayken alınamaz', async () => {
+  let clock = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const backend = makeBackend();
+  const server = createApp(
+    USE_PG ? { store: backend.store, storeIsRemote: true, now: () => clock } : { dbFile: ':memory:', now: () => clock }
+  );
+  await server.ready;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  try {
+    const c = client(base);
+    const reg = await register(c, 'Gunluk');
+    assert.strictEqual(reg.json.user.dailyAvailable, true);
+    assert.strictEqual(reg.json.user.dailyChips, 1000);
+
+    await c.req('POST', '/api/online/join', { table: 't1' });
+    assert.strictEqual((await c.req('POST', '/api/daily', {})).status, 400, 'masadayken alınamaz');
+    await c.req('POST', '/api/online/leave', {});
+
+    const r1 = await c.req('POST', '/api/daily', {});
+    assert.strictEqual(r1.status, 200);
+    assert.strictEqual(r1.json.user.chips, 2000);
+    assert.strictEqual(r1.json.user.dailyAvailable, false);
+    assert.strictEqual((await c.req('POST', '/api/daily', {})).status, 400, 'aynı gün ikinci kez yok');
+
+    clock += 24 * 3600 * 1000; // ertesi gün
+    assert.strictEqual((await c.req('GET', '/api/me')).json.user.dailyAvailable, true);
+    assert.strictEqual((await c.req('POST', '/api/daily', {})).json.user.chips, 3000);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await backend.close();
+  }
+});

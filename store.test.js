@@ -134,3 +134,14 @@ test('liderlik: jetona göre azalan sıralanır ve sınırlanır', () =>
     assert.deepStrictEqual(top.map((p) => p.display_name), ['b', 'c']);
     assert.strictEqual(typeof top[0].chips, 'number');
   }));
+
+test('günlük jeton: günde bir kez eklenir, ertesi gün tekrar', () =>
+  withStore(async ({ store }) => {
+    const id = await mk(store, 'ali', 100);
+    const row = await store.claimDaily(id, 20000, 1000);
+    assert.strictEqual(row.chips, 1100);
+    assert.strictEqual(await store.claimDaily(id, 20000, 1000), null, 'aynı gün ikinci kez yok');
+    const [a, b] = await Promise.all([store.claimDaily(id, 20001, 1000), store.claimDaily(id, 20001, 1000)]);
+    assert.strictEqual([a, b].filter(Boolean).length, 1, 'eşzamanlı isteklerden yalnız biri geçer');
+    assert.strictEqual((await store.findUserById(id)).chips, 2100);
+  }));

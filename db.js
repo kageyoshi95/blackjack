@@ -34,7 +34,8 @@ function openDb(file) {
       lost         INTEGER NOT NULL DEFAULT 0,
       draw         INTEGER NOT NULL DEFAULT 0,
       theme        TEXT,
-      created_at   INTEGER NOT NULL
+      created_at   INTEGER NOT NULL,
+      last_daily   INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -57,6 +58,9 @@ function openDb(file) {
   // Eski sürümden gelen veritabanı: emanet tablosunda sunucu kimliği sütunu yoksa ekle
   const cols = db.prepare('PRAGMA table_info(escrow)').all().map((c) => c.name);
   if (!cols.includes('boot_id')) db.exec('ALTER TABLE escrow ADD COLUMN boot_id TEXT');
+  // Eski sürümden gelen veritabanı: günlük jeton sütunu yoksa ekle
+  const ucols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!ucols.includes('last_daily')) db.exec('ALTER TABLE users ADD COLUMN last_daily INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 
@@ -107,6 +111,7 @@ function createStore(db, options) {
     ),
     deleteStaleInstances: db.prepare('DELETE FROM instances WHERE boot_id <> ? AND last_seen <= ?'),
     deleteInstance: db.prepare('DELETE FROM instances WHERE boot_id = ?'),
+    claimDaily: db.prepare('UPDATE users SET chips = chips + ?, last_daily = ? WHERE id = ? AND last_daily < ?'),
     top: db.prepare('SELECT id, display_name, chips, played, won FROM users ORDER BY chips DESC, id ASC LIMIT ?'),
   };
 
@@ -178,6 +183,14 @@ function createStore(db, options) {
         outcome === 'push' ? 1 : 0,
         userId
       );
+    },
+
+    // Günlük jeton: gün numarası (dayKey) daha önce alınmadıysa ekler; alınmışsa null döner
+    async claimDaily(userId, dayKey, amount) {
+      return tx(() => {
+        if (Number(q.claimDaily.run(amount, dayKey, userId, dayKey).changes) !== 1) return null;
+        return q.userById.get(userId);
+      });
     },
 
     // Liderlik tablosu: en çok jetonu olanlar

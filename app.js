@@ -209,6 +209,9 @@
 
   function renderHome() {
     $('home-title').textContent = 'Hoş geldin, ' + state.user.name + '! Oyun modu seç';
+    const d = $('btn-daily');
+    d.classList.toggle('hidden', !state.user.dailyAvailable);
+    d.textContent = '🎁 Günlük ' + state.user.dailyChips + ' jetonunu al';
   }
 
   function renderStats() {
@@ -868,6 +871,19 @@
       renderGame();
     });
     $('btn-deal').addEventListener('click', startRound);
+    $('btn-daily').addEventListener('click', async () => {
+      if (state.busy || state.pending) return;
+      state.pending = true;
+      try {
+        const bonus = state.user.dailyChips;
+        applyState(await Api.daily());
+        toast('+' + bonus + ' jeton hesabına eklendi!');
+      } catch (e) {
+        toast(e.message);
+      }
+      state.pending = false;
+      render();
+    });
     $('btn-refill').addEventListener('click', () => {
       if (state.user.chips >= MIN_BET) return;
       state.round = null;
