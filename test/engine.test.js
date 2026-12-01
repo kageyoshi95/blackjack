@@ -180,7 +180,14 @@ test('10 ve K aynı değerde olduğu için ayrılabilir', () => {
 test('tur bittikten sonra hamle yapılamaz', () => {
   const r = newRound(['A', '5', 'K', '9']);
   assert.throws(() => BJ.hit(r));
-  assert.deepStrictEqual(BJ.getActions(r), { hit: false, stand: false, double: false, split: false });
+  assert.deepStrictEqual(BJ.getActions(r), {
+    hit: false,
+    stand: false,
+    double: false,
+    split: false,
+    insure: false,
+    decline: false,
+  });
 });
 
 test('deste azalınca yeni tur başında karıştırılır', () => {
@@ -189,4 +196,75 @@ test('deste azalınca yeni tur başında karıştırılır', () => {
   assert.strictEqual(shoe.needsShuffle(), true);
   BJ.createRound({ bet: 10, chips: 100, shoe });
   assert.ok(shoe.cards.length > 200);
+});
+
+// ---- Sigorta (insurance) ----
+// Deste sırası: oyuncu1, krupiye(açık), oyuncu2, krupiye(kapalı), sonra çekilenler
+function insRound(ranks, bet = 100, chips = 1000) {
+  const cards = ranks.map((r, i) => ({ rank: r, suit: '♠', id: i + 1 }));
+  return BJ.createRound({ bet, chips: chips - bet, shoe: BJ.stackedShoe(cards), insurance: true });
+}
+
+test('sigorta: krupiyenin açık kartı As ise önce sigorta sorulur, kimse blackjack bakılmadan', () => {
+  const r = insRound(['9', 'A', '8', '10']); // krupiyede blackjack var ama henüz bakılmadı
+  assert.strictEqual(r.phase, 'insurance');
+  assert.strictEqual(r.insurance.cost, 50);
+  assert.strictEqual(r.dealerHidden, true);
+  const a = BJ.getActions(r);
+  assert.deepStrictEqual([a.insure, a.decline, a.hit], [true, true, false]);
+  assert.throws(() => BJ.hit(r));
+});
+
+test('sigorta alındı, krupiyede blackjack: sigorta 2:1 öder, tur berabere gibi kapanır', () => {
+  const r = insRound(['9', 'A', '8', '10']);
+  BJ.insure(r, true);
+  assert.strictEqual(r.phase, 'finished');
+  assert.strictEqual(r.hands[0].result, 'lose');
+  assert.strictEqual(r.net, 0); // el -100, sigorta +100
+  assert.strictEqual(r.extraChips + r.payout, 1000);
+  assert.strictEqual(BJ.roundOutcome(r), 'push');
+});
+
+test('sigorta alınmadı, krupiyede blackjack: bahis kaybolur', () => {
+  const r = insRound(['9', 'A', '8', '10']);
+  BJ.insure(r, false);
+  assert.strictEqual(r.phase, 'finished');
+  assert.strictEqual(r.net, -100);
+  assert.strictEqual(r.extraChips + r.payout, 900);
+});
+
+test('sigorta alındı, krupiyede blackjack yok: sigorta kaybolur, tur devam eder', () => {
+  const r = insRound(['K', 'A', 'Q', '6']); // oyuncu 20, krupiye A+6 = 17 (durur)
+  BJ.insure(r, true);
+  assert.strictEqual(r.phase, 'player');
+  assert.strictEqual(r.extraChips, 850);
+  BJ.stand(r);
+  assert.strictEqual(r.phase, 'finished');
+  // el kazandı (+100), sigorta kaybı (-50)
+  assert.strictEqual(r.net, 50);
+  assert.strictEqual(r.extraChips + r.payout, 1050);
+});
+
+test('sigorta: oyuncuda blackjack, krupiyede yok -> sigorta sonrası 3:2 öder', () => {
+  const r = insRound(['A', 'A', 'K', '6']);
+  assert.strictEqual(r.phase, 'insurance');
+  BJ.insure(r, false);
+  assert.strictEqual(r.phase, 'finished');
+  assert.strictEqual(r.hands[0].result, 'blackjack');
+  assert.strictEqual(r.net, 150);
+});
+
+test('sigorta: jeton yetmezse alınamaz, reddetmek her zaman mümkün', () => {
+  const r = insRound(['9', 'A', '8', '5', '10'], 100, 120); // 20 jeton kaldı, sigorta 50
+  const a = BJ.getActions(r);
+  assert.deepStrictEqual([a.insure, a.decline], [false, true]);
+  assert.throws(() => BJ.insure(r, true));
+  BJ.insure(r, false);
+  assert.strictEqual(r.phase, 'player');
+});
+
+test('sigorta kapalıysa (varsayılan) krupiyenin blackjack kontrolü hemen yapılır', () => {
+  const cards = ['9', 'A', '8', '10'].map((rk, i) => ({ rank: rk, suit: '♠', id: i + 1 }));
+  const r = BJ.createRound({ bet: 100, chips: 900, shoe: BJ.stackedShoe(cards) });
+  assert.strictEqual(r.phase, 'finished');
 });

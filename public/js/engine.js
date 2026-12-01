@@ -159,11 +159,38 @@
     p.push(shoe.draw());
     round.dealer.push(shoe.draw());
 
-    if (isBlackjack(p) || isBlackjack(round.dealer)) {
+    // Krupiyenin açık kartı As ise önce sigorta sorulur (opts.insurance açıksa)
+    if (opts.insurance && round.dealer[0].rank === 'A') {
+      round.phase = 'insurance';
+      round.insurance = { cost: Math.floor(bet / 2), bet: 0, payout: 0, decided: false };
+      return round;
+    }
+    openingCheck(round);
+    return round;
+  }
+
+  // Dağıtımdan sonra: oyuncuda ya da krupiyede blackjack varsa tur hemen biter
+  function openingCheck(round) {
+    if (isBlackjack(round.hands[0].cards) || isBlackjack(round.dealer)) {
       round.hands[0].done = true;
       round.active = 1;
       finish(round);
     }
+  }
+
+  // Sigorta kararı: bahsin yarısı kadar yan bahis. Krupiyede blackjack varsa 2:1 öder, yoksa kaybolur.
+  function insure(round, take) {
+    if (round.phase !== 'insurance') throw new Error('Şu an sigorta yapılamaz');
+    const ins = round.insurance;
+    if (take) {
+      if (round.extraChips < ins.cost) throw new Error('Sigorta için yeterli jeton yok');
+      round.extraChips -= ins.cost;
+      ins.bet = ins.cost;
+    }
+    ins.decided = true;
+    ins.payout = take && isBlackjack(round.dealer) ? ins.bet * 3 : 0; // yatırılan + 2:1
+    round.phase = 'player';
+    openingCheck(round);
     return round;
   }
 
@@ -181,6 +208,11 @@
     const dealerBJ = isBlackjack(round.dealer);
     let payout = 0;
     let staked = 0;
+
+    if (round.insurance) {
+      staked += round.insurance.bet;
+      payout += round.insurance.payout;
+    }
 
     for (const h of round.hands) {
       const pv = handValue(h.cards).total;
@@ -238,12 +270,17 @@
   }
 
   function getActions(round) {
-    const none = { hit: false, stand: false, double: false, split: false };
+    const none = { hit: false, stand: false, double: false, split: false, insure: false, decline: false };
+    if (round.phase === 'insurance') {
+      return Object.assign(none, { insure: round.extraChips >= round.insurance.cost, decline: true });
+    }
     const h = currentHand(round);
     if (!h) return none;
     const twoCards = h.cards.length === 2;
     const canAfford = round.extraChips >= h.bet;
     return {
+      insure: false,
+      decline: false,
       hit: true,
       stand: true,
       double: twoCards && canAfford,
@@ -316,6 +353,7 @@
     createShoe,
     stackedShoe,
     createRound,
+    insure,
     getActions,
     hit,
     stand,

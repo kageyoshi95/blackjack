@@ -56,8 +56,9 @@ async function register(c, name, pw) {
 
 // Turu "stand" ile bitirir
 async function finishRound(c, res) {
-  while (res.json.round && res.json.round.phase === 'player') {
-    res = await c.req('POST', '/api/bot/action', { action: 'stand' });
+  while (res.json.round && (res.json.round.phase === 'player' || res.json.round.phase === 'insurance')) {
+    const action = res.json.round.phase === 'insurance' ? 'decline' : 'stand';
+    res = await c.req('POST', '/api/bot/action', { action });
     assert.strictEqual(res.status, 200);
   }
   return res;
@@ -216,9 +217,9 @@ test('hile denemeleri: geçersiz bahis, fazla bahis, çift tur, turu yokken haml
     let res;
     for (let i = 0; i < 40; i++) {
       res = await c.req('POST', '/api/bot/deal', { bet: 10 });
-      if (res.json.round.phase === 'player') break;
+      if (res.json.round.phase === 'player' || res.json.round.phase === 'insurance') break;
     }
-    if (res.json.round.phase === 'player') {
+    if (res.json.round.phase === 'player' || res.json.round.phase === 'insurance') {
       assert.strictEqual((await c.req('POST', '/api/bot/deal', { bet: 10 })).status, 400); // zaten tur var
       assert.strictEqual((await c.req('POST', '/api/bot/action', { action: 'noclip' })).status, 400);
       await finishRound(c, res);
@@ -325,9 +326,9 @@ test('online: masadayken bot oynanamaz; bot turu sürerken masaya oturulamaz', (
     let res;
     for (let i = 0; i < 40; i++) {
       res = await c.req('POST', '/api/bot/deal', { bet: 10 });
-      if (res.json.round.phase === 'player') break;
+      if (res.json.round.phase === 'player' || res.json.round.phase === 'insurance') break;
     }
-    if (res.json.round.phase === 'player') {
+    if (res.json.round.phase === 'player' || res.json.round.phase === 'insurance') {
       assert.strictEqual((await c.req('POST', '/api/online/join', { table: 't1' })).status, 400);
       await finishRound(c, res);
     }
@@ -483,4 +484,29 @@ test('sohbet: masada olmayan yazamaz, masadaki yazar', () =>
     await c.req('POST', '/api/online/join', { table: 't1' });
     assert.strictEqual((await c.req('POST', '/api/online/chat', { text: '<b>selam</b>' })).status, 200);
     assert.strictEqual((await client(base).req('POST', '/api/online/chat', { text: 'x' })).status, 401);
+  }));
+
+test('sigorta (bota karşı): As açıkken sorulur, hamleler kilitli, jeton hesabı tutar', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Sigortaci');
+    let chips = 1000;
+    let seen = 0;
+    for (let i = 0; i < 150 && seen < 3; i++) {
+      let res = await c.req('POST', '/api/bot/deal', { bet: 10 });
+      const round = res.json.round;
+      if (round.phase === 'insurance') {
+        seen++;
+        assert.strictEqual(round.insurance.cost, 5);
+        assert.strictEqual(round.dealer[1].hidden, true, 'kapalı kart sızmamalı');
+        assert.strictEqual((await c.req('POST', '/api/bot/action', { action: 'hit' })).status, 400);
+        res = await c.req('POST', '/api/bot/action', { action: seen === 1 ? 'decline' : 'insure' });
+        assert.strictEqual(res.status, 200);
+        assert.notStrictEqual(res.json.round.phase, 'insurance');
+      }
+      res = await finishRound(c, res);
+      chips += res.json.round.net;
+      assert.strictEqual(res.json.user.chips, chips, 'jeton = önceki + net (sigorta dahil)');
+    }
+    assert.ok(seen >= 1, '150 elde As açık gelmedi (olasılık çok düşük)');
   }));

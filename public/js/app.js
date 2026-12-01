@@ -168,7 +168,7 @@
   }
 
   function roundInProgress() {
-    return !!state.round && state.round.phase === 'player';
+    return !!state.round && (state.round.phase === 'player' || state.round.phase === 'insurance');
   }
 
   function isLocked() {
@@ -375,7 +375,7 @@
     } else if (!r) {
       msg.textContent = u.chips < MIN_BET ? 'Jetonun bitti, yenileyebilirsin.' : 'Bahsini seç ve Dağıt\'a bas.';
     } else if (inRound) {
-      msg.textContent = 'Sıra sende.';
+      msg.textContent = r.phase === 'insurance' ? 'Krupiyenin kartı As. Sigorta yapmak ister misin?' : 'Sıra sende.';
     } else {
       const outcome = BJ.roundOutcome(r);
       msg.classList.add(outcome);
@@ -387,7 +387,9 @@
       let head;
       if (r.hands.length === 1) head = RESULT_TEXT[r.hands[0].result];
       else head = outcome === 'win' ? 'Kazandın' : outcome === 'lose' ? 'Kaybettin' : 'Beraberlik';
-      msg.textContent = head + ' (' + net + ' jeton)';
+      let extra = '';
+      if (r.insurance && r.insurance.bet > 0) extra = r.insurance.payout > 0 ? ' · Sigorta kazandı' : ' · Sigorta kaybetti';
+      msg.textContent = head + ' (' + net + ' jeton)' + extra;
     }
 
     // --- 5) Paneller ---
@@ -433,9 +435,13 @@
   function renderActions() {
     const a = state.round.actions;
     const frozen = state.busy || state.pending;
+    const ins = state.round.phase === 'insurance';
     document.querySelectorAll('[data-act]').forEach((b) => {
+      const isInsBtn = b.dataset.act === 'insure' || b.dataset.act === 'decline';
+      b.classList.toggle('hidden', isInsBtn !== ins);
       b.disabled = frozen || !a[b.dataset.act];
     });
+    if (ins) $('btn-insure').textContent = 'Sigorta yap (' + state.round.insurance.cost + ')';
   }
 
   // ---------- Oyun akışı ----------
@@ -487,7 +493,7 @@
 
   function act(kind) {
     const r = state.round;
-    if (!r || r.phase !== 'player' || !r.actions[kind]) return;
+    if (!r || !r.actions[kind]) return;
     serverCall(() => Api.act(kind));
   }
 
@@ -507,7 +513,7 @@
     tick: null,
   };
 
-  const PHASE_TEXT = { betting: 'Bahis', dealing: 'Dağıtım', playing: 'Oyunda', dealer: 'Krupiye', results: 'Sonuç' };
+  const PHASE_TEXT = { betting: 'Bahis', dealing: 'Dağıtım', playing: 'Oyunda', dealer: 'Krupiye', results: 'Sonuç', insurance: 'Sigorta' };
 
   function startLobbyPolling() {
     if (online.lobbyTimer) return;
@@ -758,6 +764,15 @@
       $('t-btn-clear').disabled = online.pending || online.bet === 0;
     }
 
+    // Sigorta paneli
+    const canInsure = v.phase === 'insurance' && v.you.canInsure;
+    $('t-insurance-panel').classList.toggle('hidden', !canInsure);
+    if (canInsure) {
+      $('t-btn-insure').textContent = 'Sigorta yap (' + v.you.insuranceCost + ')';
+      $('t-btn-insure').disabled = online.pending;
+      $('t-btn-decline').disabled = online.pending;
+    }
+
     // Hamle paneli
     const myTurn = v.phase === 'playing' && v.turnSeat === v.you.seat;
     $('t-action-panel').classList.toggle('hidden', !myTurn);
@@ -794,6 +809,9 @@
         }
       }
       else msg.textContent = cur ? 'Sıra: ' + cur.name + t : '';
+    } else if (v.phase === 'insurance') {
+      if (v.you.canInsure) msg.textContent = 'Krupiyenin kartı As. Sigorta yapmak ister misin?' + t;
+      else msg.textContent = 'Sigorta kararları bekleniyor…' + t;
     } else if (v.phase === 'dealer') {
       msg.textContent = 'Krupiye oynuyor…';
     } else if (v.phase === 'results') {
@@ -808,7 +826,12 @@
           BJSound.play(bj ? 'blackjack' : cls);
         }
         const word = me.net > 0 ? 'Kazandın' : me.net < 0 ? 'Kaybettin' : 'Beraberlik';
-        msg.textContent = word + ' (' + (me.net > 0 ? '+' : '') + me.net + ' jeton)';
+        let extra = '';
+        if (me.insurance && me.insurance.bet > 0) {
+          const dealerBJ = v.dealer.length === 2 && BJ.isBlackjack(v.dealer);
+          extra = dealerBJ ? ' · Sigorta kazandı' : ' · Sigorta kaybetti';
+        }
+        msg.textContent = word + ' (' + (me.net > 0 ? '+' : '') + me.net + ' jeton)' + extra;
       }
     }
   }
@@ -922,6 +945,8 @@
       online.bet = 0;
       renderTable();
     });
+    $('t-btn-insure').addEventListener('click', () => tableCall(() => Api.tableInsure(true)));
+    $('t-btn-decline').addEventListener('click', () => tableCall(() => Api.tableInsure(false)));
     $('t-btn-bet').addEventListener('click', () => {
       const amount = online.bet;
       tableCall(async () => {

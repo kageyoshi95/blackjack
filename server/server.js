@@ -335,6 +335,13 @@ function createApp(options) {
       return { ok: true };
     },
 
+    'POST /api/online/insure': async (ctx) => {
+      const user = await requireUser(ctx);
+      if (typeof ctx.body.take !== 'boolean') throw new HttpError(400, 'Geçersiz istek.');
+      await online.insure(user.id, ctx.body.take);
+      return { ok: true };
+    },
+
     'POST /api/online/action': async (ctx) => {
       const user = await requireUser(ctx);
       await online.act(user.id, ctx.body.action);

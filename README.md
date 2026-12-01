@@ -23,7 +23,7 @@ Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karş
 ## Özellikler
 
 - Kullanıcı adı ve şifre ile kayıt / giriş
-- **Bota karşı mod:** hit, stand, double, split (en fazla 4 el), blackjack 3:2 öder, krupiye 17'de durur
+- **Bota karşı mod:** hit, stand, double, split (en fazla 4 el), sigorta (insurance, 2:1), blackjack 3:2 öder, krupiye 17'de durur
 - **Online masalar:** 4 masa, her masada 5 koltuk. Herkes aynı krupiyeye karşı oynar, hamleler sırayla yapılır, ekran canlı güncellenir
 - **İstatistikler:** oynanan, kazanılan, kaybedilen, beraberlik ve kazanma oranı
 - **Kişiselleştirilebilir tema:** hazır temalar veya kendi seçtiğin renkler (hesaba kaydedilir)
@@ -39,6 +39,17 @@ Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karş
 - **Güvenlik:** şifreler `scrypt` ile hash'lenir, oturum çerezi HttpOnly, hatalı girişlerde geçici kilit, Content-Security-Policy ve CSRF savunması
 - **Jeton güvenliği:** online masada yapılan bahisler tur bitene kadar veritabanında "emanet" tutulur. Sunucu tur ortasında kapanırsa açılışta otomatik iade edilir
 - **Testler:** oyun kuralları, masa mantığı, API ve güvenlik için otomatik testler (`node --test`)
+
+## Teknik kararlar
+
+- **Framework yok (`node:http`, saf JS):** HTTP, çerezler, yönlendirme ve SSE'nin altta nasıl çalıştığını öğrenmek için bilinçli seçim. Gerçek bir ekip projesinde Express/Fastify kullanırdım.
+- **Oyun mantığı sunucuda:** istemciye güvenilmez. Kartlar sunucuda dağıtılır, krupiyenin kapalı kartı tur bitene kadar tarayıcıya hiç gönderilmez. Kural motoru (`engine.js`) hem sunucuda hem arayüzde paylaşılır, böylece kurallar tek yerde durur.
+- **WebSocket yerine SSE:** veri akışı ağırlıklı olarak sunucudan istemciye. Hamleler zaten normal HTTP istekleri. SSE daha basit, ek paket gerektirmiyor ve proxy'lerden kolay geçiyor.
+- **Emanet (escrow) sistemi:** online bahis, bakiyeden düşülürken aynı işlemde emanete yazılır. Sunucu tur ortasında ölürse emanet iade edilir. Deploy sırasında eski ve yeni sunucu bir süre birlikte çalıştığı için her emanet bir `boot_id` taşır ve sunucular "hayattayım" sinyali (heartbeat) yazar. Yeni sunucu yalnızca sinyali kesilmiş sunucuların emanetini iade eder; böylece canlı bir masanın bahsi yanlışlıkla iade edilip jeton çoğalmaz.
+- **Atomik bakiye işlemleri:** `UPDATE ... WHERE chips >= miktar` ile "yeterliyse düş" tek komutta yapılır. Aynı anda iki istek gelse de bakiye eksiye düşmez. Günlük bonus da aynı mantıkla tek seferde alınır.
+- **Masa başına işlem kuyruğu:** aynı masaya gelen hamleler sırayla işlenir, böylece yarış durumu (race condition) oluşmaz.
+- **İki veritabanı, tek arayüz:** yerelde kurulumsuz SQLite, canlıda kalıcı Postgres (Render'ın ücretsiz diski kalıcı değil). İkisi de aynı `async` store arayüzünü sunar; `DATABASE_URL` varsa Postgres seçilir. Testler iki veritabanında da çalıştırıldı.
+- **Bilinen sınırlar:** masalar ve sohbet sunucu belleğinde olduğu için yalnızca tek sunucu örneğiyle çalışır (ölçeklemek için Redis gibi ortak bir yapı gerekir). Yük testi yapılmadı, e-posta doğrulaması ve şifre sıfırlama yok.
 
 ## Çalıştırma
 
@@ -82,8 +93,8 @@ Testler Postgres üzerinde de çalışır: `BJ_TEST_DB=pg node --test`
 - [x] Canlıya alma (Render + Neon Postgres)
 - [x] Liderlik tablosu, masada sohbet, günlük ücretsiz jeton
 - [x] Mobil uyum, ses efektleri
-- [ ] Insurance (sigorta) bahsi
-- [ ] Özel odalar
+- [x] Insurance (sigorta) bahsi
+- [ ] Özel odalar (şimdilik planlanmıyor)
 
 ## Geliştirme notu
 

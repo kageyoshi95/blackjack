@@ -42,32 +42,45 @@
     o.stop(at + dur + 0.02);
   }
 
-  // Kısa "fışş" sesi (kart sürtmesi)
-  function noise(c, at, dur, vol, freq) {
-    const len = Math.max(1, Math.floor(c.sampleRate * dur));
+  // Filtreli gürültü: kart sürtmesi ve plastik tıkırtı için.
+  // attack: yükselme süresi, f1 -> f2: filtre merkez frekansı (kayarak değişir), q: keskinlik
+  function noise(c, at, dur, vol, f1, f2, q, attack, type) {
+    const len = Math.max(1, Math.floor(c.sampleRate * (dur + 0.02)));
     const buf = c.createBuffer(1, len, c.sampleRate);
     const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     const src = c.createBufferSource();
     src.buffer = buf;
     const f = c.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = freq;
+    f.type = type || 'bandpass';
+    f.Q.value = q || 0.8;
+    f.frequency.setValueAtTime(f1, at);
+    if (f2) f.frequency.exponentialRampToValueAtTime(f2, at + dur);
     const g = c.createGain();
-    g.gain.value = vol;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(vol, at + (attack || 0.005));
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
     src.connect(f).connect(g).connect(c.destination);
     src.start(at);
+    src.stop(at + dur + 0.02);
+  }
+
+  // Plastik kumarhane çipi: kısa, parlak "tık" (üst üste çarpan çipler)
+  function clack(c, at, vol) {
+    noise(c, at, 0.03, vol, 4800, 3200, 2.5, 0.001);
+    tone(c, 2300, at, 0.04, 'sine', vol * 0.5);
+    tone(c, 3400, at, 0.03, 'sine', vol * 0.3);
   }
 
   const SOUNDS = {
-    card: (c, t) => {
-      noise(c, t, 0.07, 0.5, 2600);
-      tone(c, 160, t, 0.05, 'sine', 0.12);
-    },
-    flip: (c, t) => noise(c, t, 0.09, 0.45, 3200),
+    // Kartın masada kayması: yumuşak, uzayan "fffş"
+    card: (c, t) => noise(c, t, 0.17, 0.5, 1500, 5200, 0.7, 0.04),
+    flip: (c, t) => noise(c, t, 0.1, 0.4, 2500, 5500, 0.7, 0.025),
+    // Çip: 3 kısa plastik tıkırtı
     chip: (c, t) => {
-      tone(c, 1900, t, 0.05, 'triangle', 0.18);
-      tone(c, 2500, t + 0.045, 0.06, 'triangle', 0.14);
+      clack(c, t, 0.32);
+      clack(c, t + 0.045, 0.25);
+      clack(c, t + 0.085, 0.19);
     },
     win: (c, t) => {
       [523, 659, 784].forEach((f, i) => tone(c, f, t + i * 0.11, 0.25, 'triangle', 0.22));

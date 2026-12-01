@@ -55,6 +55,7 @@
     joinTable: (table) => call('POST', '/api/online/join', { table }),
     leaveTable: () => call('POST', '/api/online/leave', {}),
     tableBet: (amount) => call('POST', '/api/online/bet', { amount }),
+    tableInsure: (take) => call('POST', '/api/online/insure', { take }),
     tableChat: (text) => call('POST', '/api/online/chat', { text }),
     tableAct: (action) => call('POST', '/api/online/action', { action }),
   };

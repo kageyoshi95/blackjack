@@ -32,6 +32,7 @@ const MAX_HANDS = 4;
 const DEFAULT_TIMING = {
   betMs: 15000, // bahis süresi
   turnMs: 20000, // hamle süresi
+  insuranceMs: 10000, // sigorta karar süresi
   dealMs: 2200, // dağıtım animasyonu için bekleme
   dealerStepMs: 800, // krupiyenin her kartı arasında
   resultMs: 6000, // sonuç ekranı süresi
@@ -142,6 +143,7 @@ class Table {
         active: 0,
         left: false,
         net: null,
+        insurance: null,
       };
       if (this.phase === 'betting' && !this.timer) this.startBetting();
       else this.broadcast();
@@ -181,6 +183,10 @@ class Table {
       if (this.phase === 'playing' && this.turnSeat === idx) {
         seat.hands.forEach((h) => (h.done = true));
         this.nextTurn(idx);
+      } else if (this.phase === 'insurance' && seat.insurance) {
+        seat.insurance.decided = true;
+        if (this.insuranceDone()) this.afterInsurance();
+        else this.broadcast();
       } else {
         this.broadcast();
       }
@@ -298,6 +304,7 @@ class Table {
               left: s.left,
               bet: s.bet,
               net: s.net,
+              insurance: s.insurance ? { bet: s.insurance.bet, decided: s.insurance.decided } : null,
               active: s.active,
               hands: s.hands.map((h) => ({
                 cards: h.cards,
@@ -314,6 +321,8 @@ class Table {
         ? {
             seat: meIdx,
             actions: this.actionsFor(me),
+            canInsure: this.phase === 'insurance' && !!me.insurance && !me.insurance.decided,
+            insuranceCost: me.insurance ? me.insurance.cost : 0,
             canBet: this.phase === 'betting' && me.bet === 0 && this.chipsOf(me) >= MIN_BET,
           }
         : null,
@@ -370,6 +379,7 @@ class Table {
       s.hands = [];
       s.active = 0;
       s.net = null;
+      s.insurance = null;
     }
     if (this.playerCount() === 0) {
       this.chat = [];
@@ -415,12 +425,63 @@ class Table {
 
   beginTurns() {
     if (this.phase !== 'dealing') return;
+    if (this.dealer[0].rank === 'A') {
+      this.startInsurance(); // krupiyenin açık kartı As: önce sigorta sorulur
+      return;
+    }
+    this.afterInsurance();
+  }
+
+  startInsurance() {
+    this.phase = 'insurance';
+    for (const s of this.seats) {
+      if (!s || !s.hands.length) continue;
+      const cost = Math.floor(s.bet / 2);
+      // Ayrılmış ya da jetonu yetmeyen oyuncu için karar baştan "hayır"
+      s.insurance = { cost, bet: 0, decided: s.left || this.chipsOf(s) < cost };
+    }
+    if (this.insuranceDone()) {
+      this.afterInsurance();
+      return;
+    }
+    this.deadline = Date.now() + this.t.insuranceMs;
+    this.setTimer(() => this.afterInsurance(), this.t.insuranceMs);
+    this.broadcast();
+  }
+
+  insuranceDone() {
+    return this.seats.every((s) => !s || !s.insurance || s.insurance.decided);
+  }
+
+  // Sigorta kararları bitti (ya da süre doldu): krupiye blackjack kontrolü, sonra oyun
+  afterInsurance() {
+    if (this.phase !== 'dealing' && this.phase !== 'insurance') return;
+    this.clearTimer();
     if (BJ.isBlackjack(this.dealer)) {
       this.dealerPlay(); // krupiye blackjack: kimse hamle yapmaz
       return;
     }
     this.phase = 'playing';
     this.nextTurn(-1);
+  }
+
+  insure(userId, take) {
+    return this.exec(async () => {
+      const seat = this.seatOf(userId);
+      if (!seat) throw new GameError('Bu masada değilsin.');
+      if (this.phase !== 'insurance' || !seat.insurance) throw new GameError('Şu an sigorta yapılamaz.');
+      const ins = seat.insurance;
+      if (ins.decided) throw new GameError('Sigorta kararını zaten verdin.');
+      if (take) {
+        const row = await this.store.stake(userId, ins.cost);
+        if (!row) throw new GameError('Sigorta için yeterli jetonun yok.');
+        seat.user = row;
+        ins.bet = ins.cost;
+      }
+      ins.decided = true;
+      if (this.insuranceDone()) this.afterInsurance();
+      else this.broadcast();
+    });
   }
 
   // Ele sıradaki oynanabilir eli bul. Oynanacak el varsa true.
@@ -593,6 +654,10 @@ class Table {
         }
         payout += h.payout;
       }
+      if (s.insurance && s.insurance.bet > 0) {
+        staked += s.insurance.bet;
+        if (dealerBJ) payout += s.insurance.bet * 3; // yatırılan + 2:1
+      }
       s.net = payout - staked;
       try {
         s.user = await this.store.settle(s.userId, payout, s.net > 0 ? 'win' : s.net < 0 ? 'lose' : 'push');
@@ -675,6 +740,7 @@ function createOnlineManager(options) {
     },
     bet: (userId, amount) => tableFor(userId).bet(userId, amount),
     act: (userId, kind) => tableFor(userId).act(userId, kind),
+    insure: (userId, take) => tableFor(userId).insure(userId, take),
     chat: (userId, text) => tableFor(userId).sendChat(userId, text),
     subscribe: (userId, res) => tableFor(userId).subscribe(userId, res),
     view: (userId) => tableFor(userId).view(userId),

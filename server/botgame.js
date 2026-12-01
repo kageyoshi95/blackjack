@@ -28,7 +28,7 @@ function createGameManager() {
 
   function activeRound(userId) {
     const g = games.get(userId);
-    return g && g.round && g.round.phase === 'player' ? g.round : null;
+    return g && g.round && (g.round.phase === 'player' || g.round.phase === 'insurance') ? g.round : null;
   }
 
   function deal(userId, chips, bet) {
@@ -40,7 +40,7 @@ function createGameManager() {
 
     const g = gameOf(userId);
     // Bahis, tur bitene kadar veritabanından düşülmez; masadaki kalan jeton chips - bet
-    const round = BJ.createRound({ bet, chips: chips - bet, shoe: g.shoe });
+    const round = BJ.createRound({ bet, chips: chips - bet, shoe: g.shoe, insurance: true });
     round.rid = crypto.randomUUID();
     g.round = round;
     return round;
@@ -49,6 +49,13 @@ function createGameManager() {
   function act(userId, kind) {
     const round = activeRound(userId);
     if (!round) throw new GameError('Devam eden tur yok.');
+    if (kind === 'insure' || kind === 'decline') {
+      if (round.phase !== 'insurance') throw new GameError('Şu an sigorta sorulmuyor.');
+      if (kind === 'insure' && round.extraChips < round.insurance.cost) throw new GameError('Sigorta için yeterli jetonun yok.');
+      BJ.insure(round, kind === 'insure');
+      return round;
+    }
+    if (round.phase !== 'player') throw new GameError('Önce sigorta kararını ver.');
     const fn = { hit: BJ.hit, stand: BJ.stand, double: BJ.doubleDown, split: BJ.split }[kind];
     if (!fn) throw new GameError('Bilinmeyen hamle.');
     if (!BJ.getActions(round)[kind]) throw new GameError('Bu hamle şu an yapılamaz.');
@@ -72,6 +79,7 @@ function publicRound(r) {
     payout: r.payout,
     net: r.net,
     totalStaked: r.totalStaked,
+    insurance: r.insurance ? { cost: r.insurance.cost, bet: r.insurance.bet, payout: r.insurance.payout, decided: r.insurance.decided } : null,
     hands: r.hands.map((h) => ({
       cards: h.cards,
       bet: h.bet,

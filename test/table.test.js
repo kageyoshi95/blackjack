@@ -5,7 +5,7 @@ const BJ = require('../public/js/engine.js');
 const { createOnlineManager } = require('../server/table.js');
 const { makeBackend } = require('./helpers/backends.js');
 
-const FAST = { betMs: 3000, turnMs: 250, dealMs: 30, dealerStepMs: 15, resultMs: 120, startDelayMs: 15, graceMs: 40 };
+const FAST = { betMs: 3000, turnMs: 250, dealMs: 30, dealerStepMs: 15, resultMs: 120, startDelayMs: 15, insuranceMs: 120, graceMs: 40 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function until(fn, label, timeout = 3000) {
@@ -468,4 +468,111 @@ test('sohbet: masa boşalınca sıfırlanır, yeni gelen eski mesajları görmez
   const hist = JSON.parse(res.writes.find((x) => x.startsWith('event: chatlog')).split('data: ')[1]);
   assert.strictEqual(hist.length, 0);
   await t.finish();
+});
+
+// ---- Sigorta ----
+// Sıra: ali1, krupiye(açık), ali2, krupiye(kapalı), sonra çekilenler
+test('sigorta: As açıkken sorulur; alan oyuncu krupiye blackjack yapınca 2:1 kazanır, almayan kaybeder', async () => {
+  // ali: 9+8, veli: 10+9, krupiye: A+K (blackjack)
+  const t = await setup(['9', '10', 'A', '8', '9', 'K']);
+  await t.addUser('ali');
+  await t.addUser('veli');
+  await t.join('ali');
+  await t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  await t.mgr.bet(t.users.ali, 100);
+  await t.mgr.bet(t.users.veli, 100);
+  await until(() => view(t, 'ali').phase === 'insurance', 'insurance');
+  const v = view(t, 'ali');
+  assert.strictEqual(v.you.canInsure, true);
+  assert.strictEqual(v.you.insuranceCost, 50);
+  assert.strictEqual(v.dealer[1].hidden, true, 'kapalı kart sigorta sırasında gizli');
+  await assert.rejects(async () => t.mgr.act(t.users.ali, 'hit'), /Sıra sende değil/);
+
+  await t.mgr.insure(t.users.ali, true);
+  assert.strictEqual(await t.chips('ali'), 850, 'sigorta anında düşer');
+  await assert.rejects(async () => t.mgr.insure(t.users.ali, false), /zaten/);
+  await t.mgr.insure(t.users.veli, false); // herkes karar verdi, süre beklenmez
+
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  assert.strictEqual(await t.chips('ali'), 1000); // -100 el, +100 sigorta
+  assert.strictEqual(await t.chips('veli'), 900);
+  assert.deepStrictEqual(await t.stats('ali'), { played: 1, won: 0, lost: 0, draw: 1 });
+  assert.deepStrictEqual(await t.stats('veli'), { played: 1, won: 0, lost: 1, draw: 0 });
+  await t.finish();
+});
+
+test('sigorta: krupiyede blackjack yoksa sigorta kaybolur ve tur normal devam eder', async () => {
+  // ali: K+Q = 20, krupiye: A+6 = 17
+  const t = await setup(['K', 'A', 'Q', '6']);
+  await t.addUser('ali');
+  await t.join('ali');
+  t.connect('ali');
+  await t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'insurance', 'insurance');
+  await t.mgr.insure(t.users.ali, true);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  await t.mgr.act(t.users.ali, 'stand');
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  assert.strictEqual(await t.chips('ali'), 1050); // 1000 - 100 - 50 + 200
+  assert.strictEqual(view(t, 'ali').seats[0].net, 50);
+  await t.finish();
+});
+
+test('sigorta: süre dolunca karar verilmeyenler "hayır" sayılır', async () => {
+  const t = await setup(['K', 'A', 'Q', '6']);
+  await t.addUser('ali');
+  await t.join('ali');
+  t.connect('ali');
+  await t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'insurance', 'insurance');
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  assert.strictEqual(await t.chips('ali'), 900);
+  await t.finish();
+});
+
+test('sigorta: jetonu yetmeyen oyuncuya sorulmaz; masadan ayrılan sigortada beklenmez', async () => {
+  const t = await setup(['K', '9', 'A', 'Q', '9', '6']);
+  await t.addUser('ali', 120); // bahis 100 -> 20 kalır, sigorta 50
+  await t.addUser('veli');
+  await t.join('ali');
+  await t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  await t.mgr.bet(t.users.ali, 100);
+  await t.mgr.bet(t.users.veli, 100);
+  await until(() => view(t, 'ali').phase === 'insurance', 'insurance');
+  assert.strictEqual(view(t, 'ali').you.canInsure, false);
+  await assert.rejects(async () => t.mgr.insure(t.users.ali, true), /zaten/);
+  await t.mgr.leave(t.users.veli); // ayrılınca onun kararı "hayır" sayılır
+  await until(() => view(t, 'ali').phase !== 'insurance', 'insurance bitti');
+  await t.finish();
+});
+
+test('sigorta: As yoksa sigorta fazı hiç olmaz', async () => {
+  const t = await setup(['10', '10', '9', '7']);
+  await t.addUser('ali');
+  await t.join('ali');
+  t.connect('ali');
+  await t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  await assert.rejects(async () => t.mgr.insure(t.users.ali, true), /yapılamaz/);
+  await t.finish();
+});
+
+test('sigorta: tur ortasında sunucu çökerse bahis ve sigorta jetonu iade edilir', async () => {
+  const t = await setup(['K', 'A', 'Q', '6']);
+  await t.addUser('ali');
+  await t.join('ali');
+  t.connect('ali');
+  await t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'insurance', 'insurance');
+  await t.mgr.insure(t.users.ali, true);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  assert.strictEqual(await t.chips('ali'), 850);
+  const r = await t.crashAndRecover();
+  assert.strictEqual(r.refunded, 1);
+  assert.strictEqual(await t.chips('ali'), 1000);
+  await t.backend.close();
 });
