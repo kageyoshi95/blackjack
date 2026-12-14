@@ -5,18 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Blackjack</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%E2%99%A0%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <button class="brand" id="btn-brand" type="button">♠ Blackjack</button>
+    <button class="brand" id="btn-brand" type="button">Blackjack</button>
     <div id="userbar" class="userbar hidden">
       <span class="user-chip"><span id="hdr-name"></span></span>
       <span class="user-chip chips">● <span id="hdr-chips">0</span></span>
       <button class="btn small" id="btn-theme" type="button">Tema</button>
       <button class="btn small" id="btn-board" type="button">Liderlik</button>
       <button class="btn small" id="btn-stats" type="button">İstatistikler</button>
-      <button class="btn small ghost" id="btn-sound" type="button" title="Sesi aç / kapat">🔊</button>
+      <button class="btn small ghost" id="btn-sound" type="button" title="Sesi aç / kapat">Ses açık</button>
       <button class="btn small ghost" id="btn-logout" type="button">Çıkış</button>
     </div>
   </header>
@@ -29,17 +32,24 @@
 
     <!-- Giriş / Kayıt -->
     <section id="view-login" class="view hidden">
+      <svg class="login-art tr" aria-hidden="true" viewBox="0 0 400 340" fill="none" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(250 190) rotate(20)" stroke="#55555a" stroke-width="1.5"><rect x="-70" y="-98" width="140" height="196" rx="12" fill="#0a0a0a"/><rect x="-58" y="-86" width="116" height="172" rx="7" stroke-dasharray="2 6" stroke-width="1"/><g transform="scale(1.3)"><path d="M0 -26 C-30 -4 -26 22 -6 16 C-8 26 -10 30 -14 34 L14 34 C10 30 8 26 6 16 C26 22 30 -4 0 -26 Z"/></g><g transform="translate(-44 -62) scale(.4)"><path d="M0 -26 C-30 -4 -26 22 -6 16 C-8 26 -10 30 -14 34 L14 34 C10 30 8 26 6 16 C26 22 30 -4 0 -26 Z"/></g></g><g transform="translate(160 170) rotate(-10)" stroke="#e5483d" stroke-width="1.5"><rect x="-70" y="-98" width="140" height="196" rx="12" fill="#0a0a0a"/><rect x="-58" y="-86" width="116" height="172" rx="7" stroke-dasharray="2 6" stroke-width="1"/><g transform="scale(1.3)"><path d="M0 24 C-34 0 -22 -26 0 -10 C22 -26 34 0 0 24 Z"/></g><g transform="translate(-44 -62) scale(.4)"><path d="M0 24 C-34 0 -22 -26 0 -10 C22 -26 34 0 0 24 Z"/></g></g></svg>
+      <svg class="login-art bl" aria-hidden="true" viewBox="0 0 380 300" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#55555a" stroke-width="1.5"><g transform="translate(110 0)"><path d="M-60 240 v14 a60 18 0 0 0 120 0 v-14" fill="#0a0a0a"/><ellipse cx="0" cy="240" rx="60" ry="18" fill="#0a0a0a"/></g><g transform="translate(110 0)"><path d="M-60 212 v14 a60 18 0 0 0 120 0 v-14" fill="#0a0a0a"/><ellipse cx="0" cy="212" rx="60" ry="18" fill="#0a0a0a"/></g><g transform="translate(110 0)"><path d="M-60 184 v14 a60 18 0 0 0 120 0 v-14" fill="#0a0a0a"/><ellipse cx="0" cy="184" rx="60" ry="18" fill="#0a0a0a"/></g><g transform="translate(250 0)"><path d="M-60 262 v14 a60 18 0 0 0 120 0 v-14" fill="#0a0a0a"/><ellipse cx="0" cy="262" rx="60" ry="18" fill="#0a0a0a"/></g><g transform="translate(250 0)"><path d="M-60 234 v14 a60 18 0 0 0 120 0 v-14" fill="#0a0a0a"/><ellipse cx="0" cy="234" rx="60" ry="18" fill="#0a0a0a"/></g></g><g stroke="#e5483d" stroke-width="1.6"><g transform="translate(110 0)"><path d="M-60 156 v14 a60 18 0 0 0 120 0 v-14" fill="#0a0a0a"/><ellipse cx="0" cy="156" rx="60" ry="18" fill="#0a0a0a"/><ellipse cx="0" cy="156" rx="38" ry="11" stroke-dasharray="3 5" stroke-width="1.2"/></g><g transform="translate(250 0)"><path d="M-60 206 v14 a60 18 0 0 0 120 0 v-14" fill="#0a0a0a"/><ellipse cx="0" cy="206" rx="60" ry="18" fill="#0a0a0a"/><ellipse cx="0" cy="206" rx="38" ry="11" stroke-dasharray="3 5" stroke-width="1.2"/></g></g></svg>
       <form id="login-form" class="login-card" autocomplete="on">
-        <h1>Hoş geldin</h1>
-        <p class="muted">Jetonla oynanan, gerçek para içermeyen blackjack. Giriş yap ya da yeni hesap aç.</p>
-        <input id="login-name" type="text" maxlength="16" placeholder="Kullanıcı adı" autocomplete="username" required>
-        <input id="login-pass" type="password" maxlength="72" placeholder="Şifre (en az 6 karakter)" autocomplete="current-password" required>
+        <div class="login-brand">
+          <div class="login-suits" aria-hidden="true">♠&#xFE0E; ♥&#xFE0E; ♣&#xFE0E; ♦&#xFE0E;</div>
+          <h1>Blackjack</h1>
+        </div>
+        <p class="muted lead">Jetonla oynanan, gerçek para içermeyen blackjack ve rulet.</p>
+        <div class="field"><label for="login-name">Kullanıcı adı</label>
+          <input id="login-name" type="text" maxlength="16" placeholder="kullanici_adi" autocomplete="username" required></div>
+        <div class="field"><label for="login-pass">Şifre</label>
+          <input id="login-pass" type="password" maxlength="72" placeholder="En az 6 karakter" autocomplete="current-password" required></div>
         <div id="login-error" class="error"></div>
         <div class="btn-row">
           <button class="btn primary" id="btn-login" type="submit">Giriş yap</button>
-          <button class="btn" id="btn-register" type="button">Kayıt ol</button>
+          <button class="btn" id="btn-register" type="button">Hesabın yok mu? Kayıt ol</button>
         </div>
-        <p class="tiny muted">Yeni hesap 1000 jetonla açılır.</p>
+        <p class="tiny muted" style="text-align:center">Yeni hesap 1000 jetonla açılır.</p>
       </form>
     </section>
 
@@ -47,16 +57,23 @@
     <section id="view-home" class="view hidden">
       <h1 id="home-title">Oyun modu seç</h1>
       <button class="btn daily hidden" id="btn-daily" type="button"></button>
+      <button class="btn daily hidden" id="btn-refill-home" type="button"></button>
       <div class="mode-grid">
         <button class="mode-card" id="mode-bot" type="button">
-          <span class="mode-icon">🤖</span>
+          <span class="mode-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="10" width="20" height="15" rx="4"/><path d="M16 10V5M13 5h6"/><circle cx="12" cy="17" r="1.6"/><circle cx="20" cy="17" r="1.6"/><path d="M12 21.5h8"/></svg></span>
           <span class="mode-name">Bota Karşı</span>
           <span class="mode-desc">Bot krupiyeye karşı tek başına oyna.</span>
         </button>
         <button class="mode-card" id="mode-online" type="button">
-          <span class="mode-icon">🌐</span>
+          <span class="mode-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11"/><ellipse cx="16" cy="16" rx="4.5" ry="11"/><path d="M5 16h22M7 10h18M7 22h18"/></svg></span>
           <span class="mode-name">Online</span>
           <span class="mode-desc">Diğer oyuncularla aynı masada, aynı krupiyeye karşı oyna.</span>
+          <span class="badge">Yeni</span>
+        </button>
+        <button class="mode-card" id="mode-roulette" type="button">
+          <span class="mode-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11"/><circle cx="16" cy="16" r="6"/><circle cx="16" cy="16" r="1.5"/><path d="M16 5v5M16 22v5M5 16h5M22 16h5M8.2 8.2l3.5 3.5M20.3 20.3l3.5 3.5M23.8 8.2l-3.5 3.5M11.7 20.3l-3.5 3.5"/></svg></span>
+          <span class="mode-name">Rulet</span>
+          <span class="mode-desc">Herkes aynı çarkı izler. Jetonunu katla, sonra blackjack'e dön.</span>
           <span class="badge">Yeni</span>
         </button>
       </div>
@@ -112,7 +129,7 @@
     <!-- Online lobi -->
     <section id="view-lobby" class="view hidden">
       <h1>Online masalar</h1>
-      <p class="muted">Bir masa seç ve otur. Her masada 5 koltuk var, herkes aynı krupiyeye karşı oynar.</p>
+      <p class="muted">Bir masa seç ve otur. Blackjack masalarında 5 koltuk var, herkes aynı krupiyeye karşı oynar. Rulet masasında herkes aynı çarkı izler.</p>
       <div id="lobby-list" class="lobby-list"></div>
       <button class="btn" id="lobby-back" type="button">← Ana sayfa</button>
     </section>
@@ -170,6 +187,39 @@
       </div>
     </section>
 
+    <!-- Rulet masası -->
+    <section id="view-roulette" class="view hidden">
+      <div class="table-head">
+        <strong id="r-name">Rulet</strong>
+        <div class="table-head-btns">
+          <button class="btn small chat-toggle" id="r-chat-toggle" type="button">💬 Sohbet <span id="r-chat-unread" class="count hidden">0</span></button>
+          <button class="btn small ghost" id="r-leave" type="button">Masadan ayrıl</button>
+        </div>
+      </div>
+      <div class="r-top">
+        <div class="r-wheel-box">
+          <svg id="r-wheel" class="r-wheel" role="img" aria-label="Rulet çarkı"></svg>
+          <div id="r-result-badge" class="r-result-badge hidden"></div>
+        </div>
+        <div class="r-side">
+          <div id="r-history" class="r-history"></div>
+          <ul id="r-players" class="r-players"></ul>
+        </div>
+      </div>
+      <div id="r-message" class="message"></div>
+      <div id="r-panel" class="panel r-panel">
+        <div class="bet-line">Masadaki bahsin: <strong id="r-total">0</strong> · Kalan: <strong id="r-avail">0</strong></div>
+        <div id="r-chip-row" class="chip-row"></div>
+        <div class="btn-row">
+          <button class="btn ghost" id="r-btn-undo" type="button">Geri al</button>
+          <button class="btn ghost" id="r-btn-clear" type="button">Temizle</button>
+          <button class="btn" id="r-btn-repeat" type="button">Önceki bahsi tekrarla</button>
+        </div>
+        <div class="r-board-wrap"><div id="r-board" class="r-board"></div></div>
+      </div>
+      <div id="r-chat-slot"></div>
+    </section>
+
     <!-- Oyun masası -->
     <section id="view-game" class="view hidden">
       <div class="table">
@@ -215,6 +265,7 @@
   <script src="js/engine.js"></script>
   <script src="js/api.js"></script>
   <script src="js/sound.js"></script>
+  <script src="js/roulette.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

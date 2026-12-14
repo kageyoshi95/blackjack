@@ -127,8 +127,11 @@ test('iki oyuncu: sırayla oynanır, ödemeler ve istatistikler doğru', async (
   assert.strictEqual(v.dealer.length, 2, 'krupiye 17 ile durdu');
   assert.strictEqual(v.seats[0].hands[0].result, 'win');
   assert.strictEqual(v.seats[1].hands[0].result, 'bust');
-  assert.strictEqual(await t.chips('ali'), 1100); // 900 + 200
+  // tek kazanan (ali) olduğu için veli'nin 50'lik kaybı da ali'ye geçer
+  assert.strictEqual(await t.chips('ali'), 1150); // 900 + 200 + 50
   assert.strictEqual(await t.chips('veli'), 950); // 950 + 0
+  assert.strictEqual(v.seats[0].bonus, 50);
+  assert.strictEqual(v.seats[0].net, 150);
   assert.deepStrictEqual(await t.stats('ali'), { played: 1, won: 1, lost: 0, draw: 0 });
   assert.deepStrictEqual(await t.stats('veli'), { played: 1, won: 0, lost: 1, draw: 0 });
 
@@ -575,4 +578,48 @@ test('sigorta: tur ortasında sunucu çökerse bahis ve sigorta jetonu iade edil
   assert.strictEqual(r.refunded, 1);
   assert.strictEqual(await t.chips('ali'), 1000);
   await t.backend.close();
+});
+
+test('tek kazanan: kaybedenlerin bahisleri kazanana geçer', async () => {
+  // ali 10+9=19 (stand), veli 10+6=16 (stand), krupiye 10+7=17 -> yalnız ali kazanır
+  const t = await setup(['10', '10', '10', '9', '6', '7']);
+  await t.addUser('ali');
+  await t.addUser('veli');
+  await t.join('ali');
+  await t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  await t.mgr.bet(t.users.ali, 100);
+  await t.mgr.bet(t.users.veli, 50);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  await t.mgr.act(t.users.ali, 'stand');
+  await t.mgr.act(t.users.veli, 'stand');
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  const v = view(t, 'ali');
+  assert.strictEqual(v.seats[0].bonus, 50);
+  assert.strictEqual(v.seats[1].bonus, 0);
+  assert.strictEqual(await t.chips('ali'), 1150);
+  assert.strictEqual(await t.chips('veli'), 950);
+  await t.finish();
+});
+
+test('iki kazanan varsa herkes kendi payını alır (bonus yok)', async () => {
+  // ali 10+9=19, veli 10+8=18, krupiye 10+7=17 -> ikisi de kazanır
+  const t = await setup(['10', '10', '10', '9', '8', '7']);
+  await t.addUser('ali');
+  await t.addUser('veli');
+  await t.join('ali');
+  await t.join('veli');
+  t.connect('ali');
+  t.connect('veli');
+  await t.mgr.bet(t.users.ali, 100);
+  await t.mgr.bet(t.users.veli, 50);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  await t.mgr.act(t.users.ali, 'stand');
+  await t.mgr.act(t.users.veli, 'stand');
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  assert.strictEqual(view(t, 'ali').seats[0].bonus, 0);
+  assert.strictEqual(await t.chips('ali'), 1100);
+  assert.strictEqual(await t.chips('veli'), 1050);
+  await t.finish();
 });

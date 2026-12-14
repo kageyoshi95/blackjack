@@ -48,7 +48,7 @@
     saveTheme: (theme) => call('PUT', '/api/theme', { theme }),
     deal: (bet) => call('POST', '/api/bot/deal', { bet }),
     act: (action) => call('POST', '/api/bot/action', { action }),
-    refill: () => call('POST', '/api/bot/refill', {}),
+    refill: () => call('POST', '/api/refill', {}),
     daily: () => call('POST', '/api/daily', {}),
     leaderboard: () => call('GET', '/api/leaderboard'),
     tables: () => call('GET', '/api/online/tables'),
@@ -57,6 +57,7 @@
     tableBet: (amount) => call('POST', '/api/online/bet', { amount }),
     tableInsure: (take) => call('POST', '/api/online/insure', { take }),
     tableChat: (text) => call('POST', '/api/online/chat', { text }),
+    rouletteCommand: (body) => call('POST', '/api/online/roulette', body),
     tableAct: (action) => call('POST', '/api/online/action', { action }),
   };
 })();

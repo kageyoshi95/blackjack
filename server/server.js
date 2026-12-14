@@ -111,6 +111,8 @@ function createApp(options) {
       theme,
       dailyAvailable: (u.last_daily || 0) < dayKey(),
       dailyChips: DAILY_CHIPS,
+      refillAvailable: u.chips < MIN_BET,
+      refillChips: REFILL_CHIPS,
     };
   }
 
@@ -312,7 +314,7 @@ function createApp(options) {
     'POST /api/online/join': async (ctx) => {
       const user = await requireUser(ctx);
       const id = ctx.body.table;
-      if (typeof id !== 'string' || !/^t[0-9]{1,3}$/.test(id)) throw new HttpError(400, 'Geçersiz masa.');
+      if (typeof id !== 'string' || !/^[tr][0-9]{1,3}$/.test(id)) throw new HttpError(400, 'Geçersiz masa.');
       if (games.activeRound(user.id)) throw new GameError('Devam eden bot turunu bitir, sonra masaya katıl.');
       await online.join(user, id);
       return { tableId: online.tableOf(user.id) };
@@ -342,21 +344,32 @@ function createApp(options) {
       return { ok: true };
     },
 
+    'POST /api/online/roulette': async (ctx) => {
+      const user = await requireUser(ctx);
+      await online.command(user.id, ctx.body);
+      return { ok: true };
+    },
+
     'POST /api/online/action': async (ctx) => {
       const user = await requireUser(ctx);
       await online.act(user.id, ctx.body.action);
       return { ok: true };
     },
 
-    'POST /api/bot/refill': async (ctx) => {
-      const user = await requireUser(ctx);
-      if (online.tableOf(user.id)) throw new GameError('Masadayken jeton yenilenemez. Önce masadan ayrıl.');
-      if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
-      if (user.chips >= MIN_BET) throw new GameError('Jetonun yeterli, yenilemeye gerek yok.');
-      await store.setChips(user.id, user.chips + REFILL_CHIPS);
-      return state(user.id, null);
-    },
+    // Jetonu biten oyuncuya çek (ana menüden). Eski adres de çalışır.
+    'POST /api/refill': (ctx) => refillRoute(ctx),
+    'POST /api/bot/refill': (ctx) => refillRoute(ctx),
   };
+
+  async function refillRoute(ctx) {
+    const user = await requireUser(ctx);
+    if (online.tableOf(user.id)) throw new GameError('Masadayken çek alınamaz. Önce masadan ayrıl.');
+    if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
+    // Tek komutla: bakiye hâlâ eşiğin altındaysa eklenir, iki istek aynı anda gelse bile bir kez
+    const row = await store.claimRefill(user.id, MIN_BET, REFILL_CHIPS);
+    if (!row) throw new GameError('Jetonun yeterli, çek almana gerek yok.');
+    return state(user.id, null);
+  }
 
   async function handleApi(req, res, pathname) {
     const route = routes[req.method + ' ' + pathname];

@@ -184,7 +184,7 @@ test('krupiyenin kapalı kartı tur bitene kadar tarayıcıya gönderilmez', () 
     let found = false;
     for (let i = 0; i < 40 && !found; i++) {
       const res = await c.req('POST', '/api/bot/deal', { bet: 10 });
-      if (res.json.round.phase === 'player') {
+      if (res.json.round.phase === 'player' || res.json.round.phase === 'insurance') {
         found = true;
         const hole = res.json.round.dealer[1];
         assert.strictEqual(hole.hidden, true);
@@ -307,7 +307,8 @@ test('online: geçersiz masa, masada değilken bahis/hamle/akış reddedilir', (
     assert.strictEqual((await c.req('POST', '/api/online/action', { action: 'hit' })).status, 400);
     assert.strictEqual((await c.req('GET', '/api/online/stream')).status, 409);
     const lobby = await c.req('GET', '/api/online/tables');
-    assert.strictEqual(lobby.json.tables.length, 4);
+    assert.strictEqual(lobby.json.tables.filter((x) => x.kind === 'blackjack').length, 4);
+    assert.strictEqual(lobby.json.tables.filter((x) => x.kind === 'roulette').length, 1);
     assert.strictEqual(lobby.json.tableId, null);
   }));
 
@@ -509,4 +510,81 @@ test('sigorta (bota karşı): As açıkken sorulur, hamleler kilitli, jeton hesa
       assert.strictEqual(res.json.user.chips, chips, 'jeton = önceki + net (sigorta dahil)');
     }
     assert.ok(seen >= 1, '150 elde As açık gelmedi (olasılık çok düşük)');
+  }));
+
+// Jetonu bitirmek için veritabanına doğrudan yazan sunucu
+async function withServerAndStore(fn) {
+  const backend = makeBackend();
+  const server = createApp({ store: backend.store, storeIsRemote: USE_PG });
+  await server.ready;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await fn('http://127.0.0.1:' + server.address().port, backend.store);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await backend.close();
+  }
+}
+
+test('çek: jetonu biten ana menüden 500 jeton alır; jetonu olan alamaz; eşzamanlı iki istekten biri geçer', () =>
+  withServerAndStore(async (base, store) => {
+    const c = client(base);
+    await register(c, 'Cekci');
+    let me = await c.req('GET', '/api/me');
+    assert.strictEqual(me.json.user.refillAvailable, false);
+    assert.strictEqual((await c.req('POST', '/api/refill', {})).status, 400, 'jetonu olana verilmez');
+
+    const id = (await store.findUserByName('Cekci')).id;
+    await store.setChips(id, 0);
+    me = await c.req('GET', '/api/me');
+    assert.strictEqual(me.json.user.refillAvailable, true);
+    assert.strictEqual(me.json.user.refillChips, 500);
+
+    const [r1, r2] = await Promise.all([c.req('POST', '/api/refill', {}), c.req('POST', '/api/refill', {})]);
+    assert.deepStrictEqual([r1.status, r2.status].sort(), [200, 400]);
+    me = await c.req('GET', '/api/me');
+    assert.strictEqual(me.json.user.chips, 500);
+    assert.strictEqual(me.json.user.refillAvailable, false);
+  }));
+
+test('çek: masadayken (blackjack ya da rulet) alınamaz', () =>
+  withServerAndStore(async (base, store) => {
+    const c = client(base);
+    await register(c, 'Masaci');
+    const id = (await store.findUserByName('Masaci')).id;
+    await store.setChips(id, 0);
+    assert.strictEqual((await c.req('POST', '/api/online/join', { table: 'r1' })).status, 200);
+    assert.strictEqual((await c.req('POST', '/api/refill', {})).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/online/leave', {})).status, 200);
+    assert.strictEqual((await c.req('POST', '/api/refill', {})).status, 200);
+  }));
+
+test('rulet: API ile masaya katıl, bahis yap, geçersiz bahisler 400 döner', () =>
+  withServer(async (base) => {
+    const c = client(base);
+    await register(c, 'Ruletci');
+    assert.strictEqual((await c.req('POST', '/api/online/roulette', { action: 'bet', type: 'red', amount: 10 })).status, 400, 'masada değil');
+    const j = await c.req('POST', '/api/online/join', { table: 'r1' });
+    assert.strictEqual(j.status, 200);
+    assert.strictEqual(j.json.tableId, 'r1');
+    for (const body of [
+      { action: 'bet', type: 'red', amount: 5 },
+      { action: 'bet', type: 'red', amount: 1.5 },
+      { action: 'bet', type: 'red', amount: '10' },
+      { action: 'bet', type: 'straight', value: 40, amount: 10 },
+      { action: 'bet', type: 'nope', amount: 10 },
+      { action: 'bet', type: 'red', amount: 99999 },
+      { action: 'zzz' },
+      {},
+    ]) {
+      assert.strictEqual((await c.req('POST', '/api/online/roulette', body)).status, 400, JSON.stringify(body));
+    }
+    assert.strictEqual((await c.req('POST', '/api/online/roulette', { action: 'bet', type: 'red', amount: 50 })).status, 200);
+    assert.strictEqual((await c.req('POST', '/api/online/roulette', { action: 'undo' })).status, 200);
+    const lobby = await c.req('GET', '/api/online/tables');
+    assert.strictEqual(lobby.json.tableId, 'r1');
+    assert.strictEqual(lobby.json.tables.find((x) => x.id === 'r1').players, 1);
+    // blackjack uç noktaları rulet masasında reddedilir
+    assert.strictEqual((await c.req('POST', '/api/online/bet', { amount: 10 })).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/online/action', { action: 'hit' })).status, 400);
   }));

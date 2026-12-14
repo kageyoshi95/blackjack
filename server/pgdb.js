@@ -196,6 +196,15 @@ function createPgStore(pool, options) {
       return r.rows.length ? mapUser(r.rows[0]) : null;
     },
 
+    // Jetonu biten oyuncuya çek: bakiye eşiğin altındaysa ekler (tek komutla, iki istek aynı anda gelse bile bir kez)
+    async claimRefill(userId, threshold, amount) {
+      const r = await query(
+        'UPDATE users SET chips = chips + $1::bigint WHERE id = $2 AND chips < $3::bigint RETURNING *',
+        [amount, userId, threshold]
+      );
+      return r.rows.length ? mapUser(r.rows[0]) : null;
+    },
+
     async topPlayers(limit) {
       const r = await query(
         'SELECT id, display_name, chips, played, won FROM users ORDER BY chips DESC, id ASC LIMIT $1::int',

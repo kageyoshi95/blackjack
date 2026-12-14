@@ -38,6 +38,9 @@ const DEFAULT_TIMING = {
   resultMs: 6000, // sonuç ekranı süresi
   startDelayMs: 600, // herkes bahis yapınca başlamadan önce kısa bekleme
   graceMs: 15000, // bağlantısı kopan oyuncunun koltuğu ne kadar saklanır
+  rouletteBetMs: 25000, // rulet: bahis süresi
+  spinMs: 7000, // rulet: çarkın dönme süresi
+  rouletteResultMs: 6000, // rulet: sonuç ekranı süresi
 };
 
 const total = (h) => BJ.handValue(h.cards).total;
@@ -69,6 +72,13 @@ class Table {
     this.round = 0;
     this.chat = []; // son mesajlar (bellekte; sunucu yeniden başlarsa sıfırlanır)
     this.chatSeq = 0;
+    this.kind = 'blackjack';
+    this.maxSeats = MAX_SEATS;
+  }
+
+  // Rulet komutları blackjack masasında geçersiz (RouletteTable bunu değiştirir)
+  command() {
+    throw new GameError('Bu masada geçersiz işlem.');
   }
 
   // ---------- Sıralı işlem kuyruğu ----------
@@ -143,6 +153,7 @@ class Table {
         active: 0,
         left: false,
         net: null,
+        bonus: 0,
         insurance: null,
       };
       if (this.phase === 'betting' && !this.timer) this.startBetting();
@@ -304,6 +315,7 @@ class Table {
               left: s.left,
               bet: s.bet,
               net: s.net,
+              bonus: s.bonus || 0,
               insurance: s.insurance ? { bet: s.insurance.bet, decided: s.insurance.decided } : null,
               active: s.active,
               hands: s.hands.map((h) => ({
@@ -379,6 +391,7 @@ class Table {
       s.hands = [];
       s.active = 0;
       s.net = null;
+      s.bonus = 0;
       s.insurance = null;
     }
     if (this.playerCount() === 0) {
@@ -621,6 +634,7 @@ class Table {
     const dealerTotal = BJ.handValue(this.dealer).total;
     const dealerBJ = BJ.isBlackjack(this.dealer);
 
+    const results = []; // { s, payout, staked }
     for (const s of this.seats) {
       if (!s || !s.hands.length) continue;
       let payout = 0;
@@ -659,6 +673,23 @@ class Table {
         if (dealerBJ) payout += s.insurance.bet * 3; // yatırılan + 2:1
       }
       s.net = payout - staked;
+      s.bonus = 0;
+      results.push({ s, payout, staked });
+    }
+
+    // "Tek kazanan hepsini alır": masada tam 1 oyuncu kazandıysa (net > 0),
+    // kaybedenlerin kaybettiği jetonlar o oyuncuya geçer. 2+ kazanan varsa değişmez.
+    const winners = results.filter((r) => r.s.net > 0);
+    if (winners.length === 1) {
+      const pool = results.filter((r) => r.s.net < 0).reduce((t, r) => t + (r.staked - r.payout), 0);
+      if (pool > 0) {
+        winners[0].payout += pool;
+        winners[0].s.bonus = pool;
+        winners[0].s.net += pool;
+      }
+    }
+
+    for (const { s, payout } of results) {
       try {
         s.user = await this.store.settle(s.userId, payout, s.net > 0 ? 'win' : s.net < 0 ? 'lose' : 'push');
       } catch (e) {
@@ -694,6 +725,12 @@ function createOnlineManager(options) {
   for (let i = 1; i <= tableCount; i++) {
     tables.set('t' + i, new Table('t' + i, 'Masa ' + i, { store, timing, shoeFactory, payload }));
   }
+  // Rulet masaları (herkes aynı çarkı izler). Döngüsel içe aktarma olmasın diye burada yüklenir.
+  const { RouletteTable } = require('./roulette');
+  const rouletteCount = options.rouletteCount === undefined ? 1 : options.rouletteCount;
+  for (let i = 1; i <= rouletteCount; i++) {
+    tables.set('r' + i, new RouletteTable('r' + i, 'Rulet ' + i, { store, timing, payload, rng: options.rng }));
+  }
 
   const hb = setInterval(() => tables.forEach((t) => t.heartbeat()), 15000);
   if (hb.unref) hb.unref();
@@ -709,8 +746,9 @@ function createOnlineManager(options) {
       return [...tables.values()].map((t) => ({
         id: t.id,
         name: t.name,
+        kind: t.kind,
         players: t.playerCount(),
-        max: MAX_SEATS,
+        max: t.maxSeats,
         phase: t.phase,
       }));
     },
@@ -741,6 +779,7 @@ function createOnlineManager(options) {
     bet: (userId, amount) => tableFor(userId).bet(userId, amount),
     act: (userId, kind) => tableFor(userId).act(userId, kind),
     insure: (userId, take) => tableFor(userId).insure(userId, take),
+    command: (userId, body) => tableFor(userId).command(userId, body),
     chat: (userId, text) => tableFor(userId).sendChat(userId, text),
     subscribe: (userId, res) => tableFor(userId).subscribe(userId, res),
     view: (userId) => tableFor(userId).view(userId),
@@ -751,4 +790,4 @@ function createOnlineManager(options) {
   };
 }
 
-module.exports = { createOnlineManager, DEFAULT_TIMING, MAX_SEATS };
+module.exports = { createOnlineManager, Table, DEFAULT_TIMING, MAX_SEATS };

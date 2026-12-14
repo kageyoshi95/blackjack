@@ -25,6 +25,9 @@ Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karş
 - Kullanıcı adı ve şifre ile kayıt / giriş
 - **Bota karşı mod:** hit, stand, double, split (en fazla 4 el), sigorta (insurance, 2:1), blackjack 3:2 öder, krupiye 17'de durur
 - **Online masalar:** 4 masa, her masada 5 koltuk. Herkes aynı krupiyeye karşı oynar, hamleler sırayla yapılır, ekran canlı güncellenir
+- **Tek kazanan hepsini alır:** online blackjack masasında bir turu sadece 1 kişi kazanırsa kaybedenlerin bahisleri de ona gider. 2 veya daha fazla kazanan varsa herkes kendi payını alır
+- **Rulet (Avrupa, tek sıfır):** herkes aynı çarkı izler. Sayı, düz, düzine, sütun, kırmızı/siyah, tek/çift, 1-18/19-36 bahisleri. Sonuç sunucuda `crypto.randomInt` ile seçilir, bahisler çark dönmeden önce emanete alınır
+- **Çek:** jetonu 10'un altına düşen oyuncu ana menüden 500 jetonluk çek alır (atomik tek SQL komutu, çift tıklamayla iki kez alınamaz)
 - **İstatistikler:** oynanan, kazanılan, kaybedilen, beraberlik ve kazanma oranı
 - **Kişiselleştirilebilir tema:** hazır temalar veya kendi seçtiğin renkler (hesaba kaydedilir)
 - **Liderlik tablosu, günlük 1000 jeton, masa sohbeti**
@@ -78,9 +81,11 @@ Testler Postgres üzerinde de çalışır: `BJ_TEST_DB=pg node --test`
 | Yol | Açıklama |
 |---|---|
 | `public/` | Tarayıcı tarafı (HTML, CSS, JS) |
+| `public/js/roulette.js` | Rulet arayüzü (SVG çark, bahis tablosu) |
 | `public/js/engine.js` | Oyun kuralları. Sunucu ve testler de kullanır |
 | `server/server.js` | HTTP sunucusu ve API |
 | `server/table.js` | Online masalar (koltuklar, bahis, sıra, krupiye, ödemeler) |
+| `server/roulette.js` | Rulet masası (bahis tablosu, ödeme oranları, çark turu) |
 | `server/botgame.js` | Bota karşı oyun |
 | `server/db.js`, `server/pgdb.js` | Veritabanı katmanı (SQLite / Postgres, aynı arayüz) |
 | `server/auth.js` | Şifre ve oturum işlemleri |
@@ -94,6 +99,7 @@ Testler Postgres üzerinde de çalışır: `BJ_TEST_DB=pg node --test`
 - [x] Liderlik tablosu, masada sohbet, günlük ücretsiz jeton
 - [x] Mobil uyum, ses efektleri
 - [x] Insurance (sigorta) bahsi
+- [x] Rulet, çek ve tek kazanan kuralı
 - [ ] Özel odalar (şimdilik planlanmıyor)
 
 ## Geliştirme notu

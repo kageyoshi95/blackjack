@@ -145,3 +145,16 @@ test('günlük jeton: günde bir kez eklenir, ertesi gün tekrar', () =>
     assert.strictEqual([a, b].filter(Boolean).length, 1, 'eşzamanlı isteklerden yalnız biri geçer');
     assert.strictEqual((await store.findUserById(id)).chips, 2100);
   }));
+
+test('çek (claimRefill): yalnız bakiye eşiğin altındayken eklenir, eşzamanlı iki istekten biri geçer', () =>
+  withStore(async ({ store }) => {
+    const rich = await mk(store, 'zengin', 500);
+    assert.strictEqual(await store.claimRefill(rich, 10, 500), null, 'jetonu olana verilmez');
+    assert.strictEqual((await store.findUserById(rich)).chips, 500);
+
+    const poor = await mk(store, 'fakir', 3);
+    const [a, b] = await Promise.all([store.claimRefill(poor, 10, 500), store.claimRefill(poor, 10, 500)]);
+    assert.strictEqual([a, b].filter(Boolean).length, 1);
+    assert.strictEqual((await store.findUserById(poor)).chips, 503);
+    assert.strictEqual(await store.claimRefill(poor, 10, 500), null, '503 jetonu olana tekrar verilmez');
+  }));

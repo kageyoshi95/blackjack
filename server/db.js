@@ -112,6 +112,7 @@ function createStore(db, options) {
     deleteStaleInstances: db.prepare('DELETE FROM instances WHERE boot_id <> ? AND last_seen <= ?'),
     deleteInstance: db.prepare('DELETE FROM instances WHERE boot_id = ?'),
     claimDaily: db.prepare('UPDATE users SET chips = chips + ?, last_daily = ? WHERE id = ? AND last_daily < ?'),
+    claimRefill: db.prepare('UPDATE users SET chips = chips + ? WHERE id = ? AND chips < ?'),
     top: db.prepare('SELECT id, display_name, chips, played, won FROM users ORDER BY chips DESC, id ASC LIMIT ?'),
   };
 
@@ -189,6 +190,14 @@ function createStore(db, options) {
     async claimDaily(userId, dayKey, amount) {
       return tx(() => {
         if (Number(q.claimDaily.run(amount, dayKey, userId, dayKey).changes) !== 1) return null;
+        return q.userById.get(userId);
+      });
+    },
+
+    // Jetonu biten oyuncuya çek: bakiye eşiğin altındaysa ekler (tek komutla, iki istek aynı anda gelse bile bir kez)
+    async claimRefill(userId, threshold, amount) {
+      return tx(() => {
+        if (Number(q.claimRefill.run(amount, userId, threshold).changes) !== 1) return null;
         return q.userById.get(userId);
       });
     },

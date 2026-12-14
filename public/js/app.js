@@ -10,7 +10,7 @@
 
   const CHIP_VALUES = [10, 25, 50, 100, 500];
   const MIN_BET = 10;
-  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table'];
+  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table', 'roulette'];
 
   // Animasyon: her kart arasında bu kadar ms beklenir
   const STEP_MS = 380;
@@ -25,6 +25,7 @@
   };
 
   const THEME_PRESETS = {
+    noir: { name: 'Siyah', felt: '#111112', accent: '#e5483d', back: '#2b2b2f' },
     classic: { name: 'Klasik', felt: '#0f5132', accent: '#f2c14e', back: '#1d4f91' },
     midnight: { name: 'Gece', felt: '#1b2a5c', accent: '#7cc4ff', back: '#8e44ad' },
     burgundy: { name: 'Bordo', felt: '#6b1d2a', accent: '#f2c14e', back: '#2b2b2b' },
@@ -76,13 +77,24 @@
     return '#' + parts.map((v) => v.toString(16).padStart(2, '0')).join('');
   }
 
+  // Vurgu renginin üstüne siyah mı beyaz mı yazı okunur (WCAG kontrastı)
+  function onAccent(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const lin = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    const L = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    return (L + 0.05) / 0.05 > 1.05 / (L + 0.05) ? '#140403' : '#ffffff';
+  }
+
   function themeFromPreset(key) {
     const p = THEME_PRESETS[key];
     return { preset: key, felt: p.felt, accent: p.accent, back: p.back };
   }
 
   function getTheme() {
-    return (state.user && state.user.theme) || themeFromPreset('classic');
+    return (state.user && state.user.theme) || themeFromPreset('noir');
   }
 
   function applyTheme(t) {
@@ -90,6 +102,7 @@
     s.setProperty('--felt', t.felt);
     s.setProperty('--felt-dark', shade(t.felt, 0.6));
     s.setProperty('--gold', t.accent);
+    s.setProperty('--on-accent', onAccent(t.accent));
     s.setProperty('--back1', t.back);
     s.setProperty('--back2', shade(t.back, 0.75));
   }
@@ -171,9 +184,24 @@
     return !!state.round && (state.round.phase === 'player' || state.round.phase === 'insurance');
   }
 
+  function inTable() {
+    return state.view === 'table' || state.view === 'roulette';
+  }
+
+  function isRouletteId(id) {
+    return typeof id === 'string' && id.charAt(0) === 'r';
+  }
+
+  // Gelen masa durumunu doğru ekrana çiz
+  function paintTable() {
+    if (!online.view) return;
+    if (state.view === 'roulette') RouletteUI.update(online.view);
+    else if (state.view === 'table') renderTable();
+  }
+
   function isLocked() {
     // Masadayken önce "Masadan ayrıl" denmeli
-    return state.view === 'table' || roundInProgress() || state.busy || state.pending;
+    return inTable() || roundInProgress() || state.busy || state.pending;
   }
 
   function render() {
@@ -196,12 +224,12 @@
     if (state.view === 'board' && !state.boardLoaded) loadBoard();
     if (state.view === 'theme') renderTheme();
     if (state.view === 'game') renderGame();
-    if (state.view === 'table' && online.view) renderTable();
+    if (inTable() && online.view) paintTable();
   }
 
   // Tur sürerken (ve kartlar dağıtılırken) bahis masada: elimizdeki jeton extraChips
   function displayChips() {
-    if (state.view === 'table') return state.user.chips; // online: bahis zaten düşülmüş halde gelir
+    if (inTable()) return state.user.chips; // online: bahis zaten düşülmüş halde gelir
     const r = state.round;
     return r && (r.phase === 'player' || state.busy) ? r.extraChips : state.user.chips;
   }
@@ -209,10 +237,13 @@
   // ---------- Ana sayfa ve istatistik ----------
 
   function renderHome() {
+    const rf = $('btn-refill-home');
+    rf.classList.toggle('hidden', !state.user.refillAvailable);
+    rf.textContent = '🧾 Çek al: ' + (state.user.refillChips || 500) + ' jeton';
     $('home-title').textContent = 'Hoş geldin, ' + state.user.name + '! Oyun modu seç';
     const d = $('btn-daily');
     d.classList.toggle('hidden', !state.user.dailyAvailable);
-    d.textContent = '🎁 Günlük ' + state.user.dailyChips + ' jetonunu al';
+    d.textContent = 'Günlük ' + state.user.dailyChips + ' jetonunu al';
   }
 
   function renderStats() {
@@ -513,7 +544,7 @@
     tick: null,
   };
 
-  const PHASE_TEXT = { betting: 'Bahis', dealing: 'Dağıtım', playing: 'Oyunda', dealer: 'Krupiye', results: 'Sonuç', insurance: 'Sigorta' };
+  const PHASE_TEXT = { betting: 'Bahis', dealing: 'Dağıtım', playing: 'Oyunda', dealer: 'Krupiye', results: 'Sonuç', insurance: 'Sigorta', spinning: 'Çark dönüyor' };
 
   function startLobbyPolling() {
     if (online.lobbyTimer) return;
@@ -583,8 +614,16 @@
     online.face.clear();
     online.first = true;
     online.bet = 0;
-    showView('table');
-    $('t-message').textContent = 'Bağlanıyor…';
+    const roulette = isRouletteId(state.tableId);
+    if (roulette) {
+      RouletteUI.reset();
+      $('r-chat-slot').appendChild($('chat'));
+    } else {
+      $('view-table').appendChild($('chat'));
+    }
+    showView(roulette ? 'roulette' : 'table');
+    if (!roulette) $('t-message').textContent = 'Bağlanıyor…';
+    else $('r-message').textContent = 'Bağlanıyor…';
 
     const es = new EventSource('/api/online/stream');
     online.es = es;
@@ -599,7 +638,7 @@
       online.view = data.table;
       online.deadlineAt = data.table.deadlineIn == null ? 0 : Date.now() + data.table.deadlineIn;
       if (!data.table.you) return leaveToLobby('Masadan çıkarıldın.');
-      if (state.view === 'table') renderTable();
+      paintTable();
     });
     es.addEventListener('chatlog', (e) => {
       try {
@@ -621,21 +660,28 @@
       // Bağlantı tamamen kapandıysa (ör. masada değiliz) lobiye dön; geçici kopmalarda tarayıcı kendi yeniden bağlanır
       if (es.readyState === EventSource.CLOSED) leaveToLobby('Masayla bağlantı koptu.');
     };
-    online.tick = setInterval(updateTableMessage, 250);
+    online.tick = setInterval(() => {
+      if (state.view === 'roulette') RouletteUI.tick(online.deadlineAt);
+      else updateTableMessage();
+    }, 250);
   }
 
   // Sohbet mesajı: her zaman textContent ile eklenir (HTML olarak yorumlanmaz)
   function bumpUnread() {
-    const c = $('chat-unread');
-    c.textContent = String((Number(c.textContent) || 0) + 1);
-    c.classList.remove('hidden');
+    ['chat-unread', 'r-chat-unread'].forEach((id) => {
+      const c = $(id);
+      c.textContent = String((Number(c.textContent) || 0) + 1);
+      c.classList.remove('hidden');
+    });
   }
 
   function setChatOpen(open) {
     $('chat').classList.toggle('open', open);
     if (open) {
-      $('chat-unread').textContent = '0';
-      $('chat-unread').classList.add('hidden');
+      ['chat-unread', 'r-chat-unread'].forEach((id) => {
+        $(id).textContent = '0';
+        $(id).classList.add('hidden');
+      });
       const log = $('chat-log');
       log.scrollTop = log.scrollHeight;
     }
@@ -660,6 +706,7 @@
     closeStream();
     online.view = null;
     state.tableId = null;
+    RouletteUI.reset();
     if (message) toast(message);
     if (state.user) showView('lobby');
   }
@@ -831,6 +878,8 @@
           const dealerBJ = v.dealer.length === 2 && BJ.isBlackjack(v.dealer);
           extra = dealerBJ ? ' · Sigorta kazandı' : ' · Sigorta kaybetti';
         }
+        if (me.bonus > 0) extra += ' · Tek kazanan sensin, kaybedenlerin bahisleri sana geçti (+' + me.bonus + ')';
+        else if (me.net < 0 && v.seats.some((x) => x && x.bonus > 0)) extra += ' · Tek kazanan masadaki bahisleri aldı';
         msg.textContent = word + ' (' + (me.net > 0 ? '+' : '') + me.net + ' jeton)' + extra;
       }
     }
@@ -916,7 +965,7 @@
     });
     $('stats-back').addEventListener('click', () => showView('home'));
     $('theme-back').addEventListener('click', () => showView('home'));
-    $('theme-reset').addEventListener('click', () => setTheme(themeFromPreset('classic')));
+    $('theme-reset').addEventListener('click', () => setTheme(themeFromPreset('noir')));
     ['th-felt', 'th-accent', 'th-back'].forEach((id) => $(id).addEventListener('input', onColorInput));
 
     $('btn-logout').addEventListener('click', async () => {
@@ -932,13 +981,36 @@
       state.user = null;
       state.round = null;
       state.bet = 0;
-      applyTheme(themeFromPreset('classic'));
+      applyTheme(themeFromPreset('noir'));
       $('login-name').value = '';
       $('login-pass').value = '';
       showView('login');
     });
 
     $('mode-online').addEventListener('click', () => showView('lobby'));
+    $('mode-roulette').addEventListener('click', () => joinTable('r1'));
+    $('r-leave').addEventListener('click', leaveTable);
+    $('r-chat-toggle').addEventListener('click', () => setChatOpen(!$('chat').classList.contains('open')));
+    RouletteUI.init({
+      Api,
+      toast,
+      getUser: () => state.user,
+      sound: (n) => BJSound.play(n),
+      deadlineAt: () => online.deadlineAt,
+    });
+    $('btn-refill-home').addEventListener('click', async () => {
+      if (state.busy || state.pending || !state.user.refillAvailable) return;
+      state.pending = true;
+      try {
+        const res = await Api.refill();
+        state.user = res.user || state.user;
+        toast('+' + (state.user.refillChips || 500) + ' jeton çek olarak hesabına eklendi!');
+      } catch (e) {
+        toast(e.message);
+      }
+      state.pending = false;
+      render();
+    });
     $('lobby-back').addEventListener('click', () => showView('home'));
     $('t-leave').addEventListener('click', leaveTable);
     $('t-btn-clear').addEventListener('click', () => {
@@ -970,7 +1042,7 @@
     });
     $('btn-deal').addEventListener('click', startRound);
     const soundBtn = $('btn-sound');
-    const paintSound = () => (soundBtn.textContent = BJSound.isMuted() ? '🔇' : '🔊');
+    const paintSound = () => (soundBtn.textContent = BJSound.isMuted() ? 'Ses kapalı' : 'Ses açık');
     paintSound();
     soundBtn.addEventListener('click', () => {
       BJSound.setMuted(!BJSound.isMuted());
