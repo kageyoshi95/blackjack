@@ -57,6 +57,7 @@
     tableBet: (amount) => call('POST', '/api/online/bet', { amount }),
     tableInsure: (take) => call('POST', '/api/online/insure', { take }),
     tableChat: (text) => call('POST', '/api/online/chat', { text }),
+    adminKick: (name) => call('POST', '/api/admin/kick', { name }),
     rouletteCommand: (body) => call('POST', '/api/online/roulette', body),
     tableAct: (action) => call('POST', '/api/online/action', { action }),
   };

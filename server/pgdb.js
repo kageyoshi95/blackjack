@@ -53,9 +53,11 @@ const SCHEMA = `
     draw         BIGINT NOT NULL DEFAULT 0,
     theme        TEXT,
     created_at   BIGINT NOT NULL,
-    last_daily   BIGINT NOT NULL DEFAULT 0
+    last_daily   BIGINT NOT NULL DEFAULT 0,
+    is_admin     INTEGER NOT NULL DEFAULT 0
   );
   ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily BIGINT NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER NOT NULL DEFAULT 0;
   CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower ON users (lower(username));
 
   CREATE TABLE IF NOT EXISTS sessions (
@@ -169,6 +171,13 @@ function createPgStore(pool, options) {
     },
     async setTheme(userId, themeJson) {
       await query('UPDATE users SET theme = $1 WHERE id = $2 RETURNING id', [themeJson, userId]);
+    },
+    async setAdmin(userId, flag) {
+      await query('UPDATE users SET is_admin = $1::int WHERE id = $2 RETURNING id', [flag ? 1 : 0, userId]);
+    },
+    async setPassword(userId, salt, hash) {
+      await query('UPDATE users SET pass_salt = $1, pass_hash = $2 WHERE id = $3 RETURNING id', [salt, hash, userId]);
+      await query('DELETE FROM sessions WHERE user_id = $1 RETURNING user_id', [userId]);
     },
     async addChips(userId, delta) {
       const r = await query(

@@ -588,3 +588,71 @@ test('rulet: API ile masaya katıl, bahis yap, geçersiz bahisler 400 döner', (
     assert.strictEqual((await c.req('POST', '/api/online/bet', { amount: 10 })).status, 400);
     assert.strictEqual((await c.req('POST', '/api/online/action', { action: 'hit' })).status, 400);
   }));
+
+// ---------- Admin ----------
+
+async function withAdminServer(fn) {
+  const backend = makeBackend();
+  const server = createApp({ store: backend.store, storeIsRemote: USE_PG, adminUsername: 'patron', adminPassword: 'gizli1234' });
+  await server.ready;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await fn('http://127.0.0.1:' + server.address().port, backend.store);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await backend.close();
+  }
+}
+
+test('admin: ortam ayarından hesap açılır, giriş yapar, admin görünür; normal kullanıcı admin değildir', () =>
+  withAdminServer(async (base) => {
+    const a = client(base);
+    assert.strictEqual((await a.req('POST', '/api/login', { username: 'patron', password: 'yanlis123' })).status, 401);
+    const ok = await a.req('POST', '/api/login', { username: 'patron', password: 'gizli1234' });
+    assert.strictEqual(ok.status, 200);
+    assert.strictEqual(ok.json.user.admin, true);
+
+    const u = client(base);
+    await register(u, 'Normal');
+    const me = await u.req('GET', '/api/me');
+    assert.strictEqual(me.json.user.admin, false);
+    assert.strictEqual((await u.req('POST', '/api/admin/kick', { name: 'patron' })).status, 403, 'normal kullanıcı atamaz');
+    assert.strictEqual((await client(base).req('POST', '/api/admin/kick', { name: 'x' })).status, 401);
+  }));
+
+test('admin: kullanıcı adını başkası önceden aldıysa admin sahibi hesabı devralır; yeniden başlatmada şifre eşitlenir', async () => {
+  const backend = makeBackend();
+  try {
+    await backend.store.init();
+    // Birisi "patron" adını önceden kaydetmiş
+    const { hashPassword } = require('../server/auth.js');
+    const h = await hashPassword('baskasinin1');
+    await backend.store.createUser({ username: 'Patron', passSalt: h.salt, passHash: h.hash, chips: 1000 });
+    const server = createApp({ store: backend.store, storeIsRemote: USE_PG, adminUsername: 'patron', adminPassword: 'gizli1234' });
+    await server.ready;
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const c = client('http://127.0.0.1:' + server.address().port);
+    assert.strictEqual((await c.req('POST', '/api/login', { username: 'patron', password: 'baskasinin1' })).status, 401);
+    const ok = await c.req('POST', '/api/login', { username: 'patron', password: 'gizli1234' });
+    assert.strictEqual(ok.status, 200);
+    assert.strictEqual(ok.json.user.admin, true);
+    await new Promise((resolve) => server.close(resolve));
+  } finally {
+    await backend.close();
+  }
+});
+
+test('admin: masadaki oyuncuyu API ile atar; atılan geri giremez; masada olmayan 404', () =>
+  withAdminServer(async (base) => {
+    const a = client(base);
+    await a.req('POST', '/api/login', { username: 'patron', password: 'gizli1234' });
+    const u = client(base);
+    await register(u, 'Atilacak');
+    assert.strictEqual((await a.req('POST', '/api/admin/kick', { name: 'Atilacak' })).status, 404);
+    assert.strictEqual((await u.req('POST', '/api/online/join', { table: 't1' })).status, 200);
+    assert.strictEqual((await a.req('POST', '/api/admin/kick', { name: 'atilacak' })).status, 200);
+    const again = await u.req('POST', '/api/online/join', { table: 't1' });
+    assert.strictEqual(again.status, 400);
+    assert.match(again.json.error, /Admin seni masadan attı/);
+    assert.strictEqual((await a.req('POST', '/api/admin/kick', { name: '' })).status, 400);
+  }));

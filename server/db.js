@@ -35,7 +35,8 @@ function openDb(file) {
       draw         INTEGER NOT NULL DEFAULT 0,
       theme        TEXT,
       created_at   INTEGER NOT NULL,
-      last_daily   INTEGER NOT NULL DEFAULT 0
+      last_daily   INTEGER NOT NULL DEFAULT 0,
+      is_admin     INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -61,6 +62,7 @@ function openDb(file) {
   // Eski sürümden gelen veritabanı: günlük jeton sütunu yoksa ekle
   const ucols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!ucols.includes('last_daily')) db.exec('ALTER TABLE users ADD COLUMN last_daily INTEGER NOT NULL DEFAULT 0');
+  if (!ucols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 
@@ -83,6 +85,9 @@ function createStore(db, options) {
     purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
     setChips: db.prepare('UPDATE users SET chips = ? WHERE id = ?'),
     setTheme: db.prepare('UPDATE users SET theme = ? WHERE id = ?'),
+    setAdmin: db.prepare('UPDATE users SET is_admin = ? WHERE id = ?'),
+    setPassword: db.prepare('UPDATE users SET pass_salt = ?, pass_hash = ? WHERE id = ?'),
+    deleteSessionsOf: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
     addChips: db.prepare('UPDATE users SET chips = chips + ? WHERE id = ? AND chips + ? >= 0'),
     recordResult: db.prepare(
       'UPDATE users SET played = played + 1, won = won + ?, lost = lost + ?, draw = draw + ? WHERE id = ?'
@@ -171,6 +176,14 @@ function createStore(db, options) {
     },
     setTheme: async (userId, themeJson) => {
       q.setTheme.run(themeJson, userId);
+    },
+    setAdmin: async (userId, flag) => {
+      q.setAdmin.run(flag ? 1 : 0, userId);
+    },
+    // Şifre değişince eski oturumlar kapanır
+    setPassword: async (userId, salt, hash) => {
+      q.setPassword.run(salt, hash, userId);
+      q.deleteSessionsOf.run(userId);
     },
     // Jeton ekle/çıkar. Bakiye eksiye düşecekse işlem yapılmaz ve false döner.
     addChips: async (userId, delta) => Number(q.addChips.run(delta, userId, delta).changes) === 1,

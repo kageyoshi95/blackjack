@@ -110,11 +110,11 @@ class RouletteTable extends Table {
   join(user) {
     return this.exec(async () => {
       if (this.seatOf(user.id)) return;
-      const idx = this.seats.indexOf(null);
-      if (idx < 0) throw new GameError('Masa dolu.');
+      const idx = this.takeSeatIndex(user);
       this.seats[idx] = {
         userId: user.id,
         name: user.display_name,
+        admin: !!user.is_admin,
         user,
         connected: false,
         disconnectedAt: Date.now(),
@@ -147,6 +147,7 @@ class RouletteTable extends Table {
       }
       // Bahisler bellekte durduğu için jeton iadesi gerekmez
       this.seats[idx] = null;
+      this.trimSeats();
       if (this.playerCount() === 0) {
         this.chat = [];
         this.clearTimer();
@@ -165,6 +166,7 @@ class RouletteTable extends Table {
     this.seats.forEach((s, i) => {
       if (s && (s.left || (!s.connected && now - s.disconnectedAt > this.t.graceMs))) this.seats[i] = null;
     });
+    this.trimSeats();
     this.phase = 'betting';
     this.round++;
     this.result = null;
@@ -331,6 +333,7 @@ class RouletteTable extends Table {
         .filter(Boolean)
         .map((s) => ({
           name: s.name,
+          admin: !!s.admin,
           you: s === me,
           connected: s.connected,
           total: this.phase === 'betting' ? this.pendingTotal(s) : s.staked,

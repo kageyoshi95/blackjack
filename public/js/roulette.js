@@ -295,7 +295,10 @@
     ul.replaceChildren();
     v.players.forEach((p) => {
       const li = el('li', p.you ? 'you' : '');
-      li.appendChild(el('span', 'r-pname', p.name + (p.connected ? '' : ' (bağlantı yok)')));
+      const nm = el('span', 'r-pname', p.name + (p.connected ? '' : ' (bağlantı yok)'));
+      if (p.admin) nm.appendChild(el('span', 'admin-tag', 'ADMIN'));
+      li.appendChild(nm);
+      if (ctx.isAdmin && ctx.isAdmin() && !p.you && !p.admin) li.appendChild(ctx.kickButton(p.name));
       let right = p.total > 0 ? p.total + ' jeton' : '—';
       let cls = 'r-ptotal';
       if (p.net != null && p.total > 0) {

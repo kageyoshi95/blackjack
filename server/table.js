@@ -21,6 +21,7 @@ const BJ = require('../public/js/engine.js');
 const { GameError } = require('./botgame');
 
 const MAX_SEATS = 5;
+const ADMIN_EXTRA_SEATS = 3; // adminler dolu masaya da girebilir: en çok bu kadar fazladan koltuk
 const CHAT_MAX = 200; // mesaj uzunluğu
 const CHAT_KEEP = 30; // hatırlanan mesaj sayısı
 const CHAT_GAP_MS = 800; // iki mesaj arası en az süre
@@ -137,14 +138,43 @@ class Table {
 
   // ---------- Oyuncu girişi / çıkışı ----------
 
+  // Boş koltuk bul. Normal oyuncu ilk maxSeats koltuğa bakar; admin masa doluysa fazladan koltuk açar.
+  takeSeatIndex(user) {
+    let idx = this.seats.slice(0, this.maxSeats).indexOf(null);
+    if (idx >= 0) return idx;
+    if (!user.is_admin) throw new GameError('Masa dolu.');
+    idx = this.seats.findIndex((s, i) => i >= this.maxSeats && !s);
+    if (idx >= 0) return idx;
+    if (this.seats.length >= this.maxSeats + ADMIN_EXTRA_SEATS) throw new GameError('Masa dolu.');
+    this.seats.push(null);
+    return this.seats.length - 1;
+  }
+
+  // Fazladan açılan koltuklar admin çıkınca kapanır
+  trimSeats() {
+    while (this.seats.length > this.maxSeats && !this.seats[this.seats.length - 1]) this.seats.pop();
+  }
+
+  // Admin atınca oyuncuya haber ver (arayüz mesajı göstersin)
+  notifyKicked(userId) {
+    for (const c of [...this.clients]) {
+      if (c.userId !== userId) continue;
+      try {
+        c.res.write('event: kicked\ndata: {}\n\n');
+      } catch (e) {
+        this.clients.delete(c);
+      }
+    }
+  }
+
   join(user) {
     return this.exec(async () => {
       if (this.seatOf(user.id)) return;
-      const idx = this.seats.indexOf(null);
-      if (idx < 0) throw new GameError('Masa dolu.');
+      const idx = this.takeSeatIndex(user);
       this.seats[idx] = {
         userId: user.id,
         name: user.display_name,
+        admin: !!user.is_admin,
         user,
         connected: false,
         disconnectedAt: Date.now(),
@@ -174,6 +204,7 @@ class Table {
         // Bahis yapıldıysa ama tur başlamadıysa iade edilir
         if (this.phase === 'betting' && seat.bet > 0) await this.store.refundEscrow(userId);
         this.seats[idx] = null;
+        this.trimSeats();
         if (this.playerCount() === 0) {
           this.chat = []; // masa boşaldı: sohbet sıfırlanır
           this.clearTimer();
@@ -310,6 +341,7 @@ class Table {
           ? {
               index: i,
               name: s.name,
+              admin: !!s.admin,
               you: s === me,
               connected: s.connected,
               left: s.left,
@@ -380,6 +412,7 @@ class Table {
     this.seats.forEach((s, i) => {
       if (s && (s.left || (!s.connected && now - s.disconnectedAt > this.t.graceMs))) this.seats[i] = null;
     });
+    this.trimSeats();
     this.phase = 'betting';
     this.dealer = [];
     this.dealerHidden = true;
@@ -721,6 +754,7 @@ function createOnlineManager(options) {
 
   const tables = new Map();
   const userTable = new Map(); // kullanıcı id -> masa
+  const kicked = new Map(); // userId -> yeniden girebileceği zaman (admin attıysa)
 
   for (let i = 1; i <= tableCount; i++) {
     tables.set('t' + i, new Table('t' + i, 'Masa ' + i, { store, timing, shoeFactory, payload }));
@@ -763,6 +797,11 @@ function createOnlineManager(options) {
     async join(user, tableId) {
       const t = tables.get(tableId);
       if (!t) throw new GameError('Böyle bir masa yok.');
+      const ban = kicked.get(user.id);
+      if (ban && !user.is_admin) {
+        if (ban > Date.now()) throw new GameError('Admin seni masadan attı. ' + Math.ceil((ban - Date.now()) / 1000) + ' sn sonra tekrar girebilirsin.');
+        kicked.delete(user.id);
+      }
       const current = userTable.get(user.id);
       if (current === t) return t.id;
       await t.join(user); // masa doluysa burada hata verir, eski masadan çıkmayız
@@ -775,6 +814,22 @@ function createOnlineManager(options) {
       if (!t) return;
       userTable.delete(userId);
       await t.leave(userId);
+    },
+    // Admin: ada göre oyuncuyu masasından at, kısa süre geri girmesini engelle. Atılan kişi yoksa null.
+    async kickByName(adminId, name, banMs) {
+      const want = String(name || '').toLowerCase();
+      for (const t of tables.values()) {
+        const seat = t.seats.find((s) => s && s.name.toLowerCase() === want);
+        if (!seat) continue;
+        if (seat.userId === adminId) throw new GameError('Kendini atamazsın.');
+        if (seat.admin) throw new GameError('Başka bir admini atamazsın.');
+        kicked.set(seat.userId, Date.now() + banMs);
+        t.notifyKicked(seat.userId);
+        userTable.delete(seat.userId);
+        await t.leave(seat.userId);
+        return { name: seat.name, table: t.id };
+      }
+      return null;
     },
     bet: (userId, amount) => tableFor(userId).bet(userId, amount),
     act: (userId, kind) => tableFor(userId).act(userId, kind),

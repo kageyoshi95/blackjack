@@ -28,6 +28,7 @@ Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karş
 - **Tek kazanan hepsini alır:** online blackjack masasında bir turu sadece 1 kişi kazanırsa kaybedenlerin bahisleri de ona gider. 2 veya daha fazla kazanan varsa herkes kendi payını alır
 - **Rulet (Avrupa, tek sıfır):** herkes aynı çarkı izler. Sayı, düz, düzine, sütun, kırmızı/siyah, tek/çift, 1-18/19-36 bahisleri. Sonuç sunucuda `crypto.randomInt` ile seçilir, bahisler çark dönmeden önce emanete alınır
 - **Çek:** jetonu 10'un altına düşen oyuncu ana menüden 500 jetonluk çek alır (atomik tek SQL komutu, çift tıklamayla iki kez alınamaz)
+- **Admin:** `ADMIN_USERNAME` ve `ADMIN_PASSWORD` ortam değişkenleriyle tanımlanan hesap (şifre koda yazılmaz). Dolu masaya girebilir, masadaki oyuncuyu atabilir (atılan 2 dakika geri giremez), adının yanında ADMIN etiketi görünür
 - **İstatistikler:** oynanan, kazanılan, kaybedilen, beraberlik ve kazanma oranı
 - **Kişiselleştirilebilir tema:** hazır temalar veya kendi seçtiğin renkler (hesaba kaydedilir)
 - **Liderlik tablosu, günlük 1000 jeton, masa sohbeti**

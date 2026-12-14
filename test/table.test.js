@@ -623,3 +623,77 @@ test('iki kazanan varsa herkes kendi payını alır (bonus yok)', async () => {
   assert.strictEqual(await t.chips('veli'), 1050);
   await t.finish();
 });
+
+// ---------- Admin ----------
+
+test('admin dolu masaya girer (fazladan koltuk), çıkınca koltuk kapanır; normal oyuncu giremez', async () => {
+  const t = await setup(['10', '10', '9', '7']);
+  for (const n of ['u1', 'u2', 'u3', 'u4', 'u5', 'u6']) await t.addUser(n);
+  await t.addUser('boss');
+  await t.store.setAdmin(t.users.boss, true);
+  for (const n of ['u1', 'u2', 'u3', 'u4', 'u5']) await t.join(n);
+  await assert.rejects(t.join('u6'), /Masa dolu/);
+
+  await t.join('boss');
+  t.connect('boss');
+  let v = view(t, 'boss');
+  assert.strictEqual(v.seats.length, 6, 'admin için 6. koltuk açıldı');
+  assert.strictEqual(v.seats[5].admin, true);
+  assert.strictEqual(v.seats[5].you, true);
+  assert.strictEqual(v.seats[0].admin, false);
+  assert.strictEqual(t.mgr.list().find((x) => x.id === 't1').players, 6);
+  await assert.rejects(t.join('u6'), /Masa dolu/, 'admin varken de normal oyuncu giremez');
+
+  await t.mgr.leave(t.users.boss);
+  assert.strictEqual(t.mgr.get('t1').seats.length, 5, 'fazladan koltuk kapandı');
+  await t.join('u6').then(
+    () => assert.fail('masa hâlâ dolu olmalı'),
+    (e) => assert.match(e.message, /Masa dolu/)
+  );
+  await t.finish();
+});
+
+test('admin oyuncuyu atar: koltuk boşalır, 2 dk geri giremez; admin atılamaz, kendini atamaz', async () => {
+  const t = await setup(['10', '10', '9', '7']);
+  await t.addUser('ali');
+  await t.addUser('boss');
+  await t.addUser('boss2');
+  await t.store.setAdmin(t.users.boss, true);
+  await t.store.setAdmin(t.users.boss2, true);
+  await t.join('ali');
+  const res = t.connect('ali');
+  await t.join('boss');
+  await t.join('boss2');
+
+  await assert.rejects(t.mgr.kickByName(t.users.boss, 'boss', 1000), /Kendini/);
+  await assert.rejects(t.mgr.kickByName(t.users.boss, 'BOSS2', 1000), /admin/);
+  assert.strictEqual(await t.mgr.kickByName(t.users.boss, 'yok', 1000), null);
+
+  const r = await t.mgr.kickByName(t.users.boss, 'ALI', 150);
+  assert.deepStrictEqual(r, { name: 'ali', table: 't1' });
+  assert.strictEqual(t.mgr.tableOf(t.users.ali), null);
+  assert.ok(res.writes.some((w) => w.startsWith('event: kicked')), 'atılana haber gitti');
+  await assert.rejects(t.join('ali'), /Admin seni masadan attı/);
+  await sleep(180);
+  await t.join('ali'); // süre doldu
+  assert.strictEqual(t.mgr.tableOf(t.users.ali), 't1');
+  await t.finish();
+});
+
+test('rulet masasına da admin dolu olsa girer', async () => {
+  const t = await setup(['10', '10', '9', '7']);
+  await t.addUser('boss');
+  await t.store.setAdmin(t.users.boss, true);
+  for (let i = 0; i < 12; i++) {
+    await t.addUser('p' + i);
+    await t.join('p' + i, 'r1');
+  }
+  await t.addUser('extra');
+  await assert.rejects(t.join('extra', 'r1'), /Masa dolu/);
+  await t.join('boss', 'r1');
+  assert.strictEqual(t.mgr.tableOf(t.users.boss), 'r1');
+  assert.strictEqual(t.mgr.get('r1').playerCount(), 13);
+  await t.mgr.leave(t.users.boss);
+  assert.strictEqual(t.mgr.get('r1').seats.length, 12);
+  await t.finish();
+});

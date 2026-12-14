@@ -212,6 +212,8 @@
 
     if (state.user) {
       $('hdr-name').textContent = state.user.name;
+      $('hdr-admin').classList.toggle('hidden', !state.user.admin);
+      document.body.classList.toggle('is-admin', !!state.user.admin);
       $('hdr-chips').textContent = displayChips();
       const locked = isLocked();
       $('btn-stats').disabled = locked;
@@ -577,8 +579,8 @@
       const card = el('div', 'lobby-card');
       card.appendChild(el('div', 'lobby-name', t.name));
       card.appendChild(el('div', 'muted tiny', t.players + '/' + t.max + ' oyuncu · ' + (PHASE_TEXT[t.phase] || '')));
-      const full = t.players >= t.max && state.tableId !== t.id;
-      const b = el('button', 'btn small primary', full ? 'Dolu' : state.tableId === t.id ? 'Geri dön' : 'Katıl');
+      const full = t.players >= t.max && state.tableId !== t.id && !state.user.admin;
+      const b = el('button', 'btn small primary', full ? 'Dolu' : state.tableId === t.id ? 'Geri dön' : t.players >= t.max ? 'Zorla katıl' : 'Katıl');
       b.type = 'button';
       b.disabled = full;
       b.addEventListener('click', () => joinTable(t.id));
@@ -640,6 +642,7 @@
       if (!data.table.you) return leaveToLobby('Masadan çıkarıldın.');
       paintTable();
     });
+    es.addEventListener('kicked', () => leaveToLobby('Admin seni masadan attı. 2 dakika sonra tekrar girebilirsin.'));
     es.addEventListener('chatlog', (e) => {
       try {
         const log = $('chat-log');
@@ -700,6 +703,23 @@
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
 
+  // Admin: oyuncuyu masadan at
+  function kickButton(name) {
+    const b = el('button', 'btn small kick', 'At');
+    b.type = 'button';
+    b.title = name + ' adlı oyuncuyu masadan at';
+    b.addEventListener('click', async () => {
+      if (!window.confirm(name + ' masadan atılsın mı? 2 dakika geri giremez.')) return;
+      try {
+        await Api.adminKick(name);
+        toast(name + ' masadan atıldı.');
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    return b;
+  }
+
   function leaveToLobby(message) {
     setChatOpen(false);
     $('chat-log').replaceChildren();
@@ -758,7 +778,10 @@
       if (!s) {
         box.appendChild(el('div', 'seat-name muted', 'Boş koltuk'));
       } else {
-        box.appendChild(el('div', 'seat-name', s.name + (s.you ? ' (sen)' : '') + (s.connected ? '' : ' ⚠')));
+        const nameEl = el('div', 'seat-name', s.name + (s.you ? ' (sen)' : '') + (s.connected ? '' : ' ⚠'));
+        if (s.admin) nameEl.appendChild(el('span', 'admin-tag', 'ADMIN'));
+        box.appendChild(nameEl);
+        if (state.user.admin && !s.you && !s.admin) box.appendChild(kickButton(s.name));
         if (s.hands.length) {
           const col = el('div', 'hands-col');
           s.hands.forEach((h, hi) => {
@@ -996,6 +1019,8 @@
       toast,
       getUser: () => state.user,
       sound: (n) => BJSound.play(n),
+      kickButton,
+      isAdmin: () => !!(state.user && state.user.admin),
       deadlineAt: () => online.deadlineAt,
     });
     $('btn-refill-home').addEventListener('click', async () => {

@@ -529,3 +529,23 @@ h1 { margin: 0 0 16px; font-size: 1.7rem; font-family: var(--serif); }
 
 /* Ana menü ikonları */
 .mode-icon svg { width: 34px; height: 34px; stroke: var(--gold); fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Admin görünümü */
+.admin-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--gold);
+  border-radius: 4px;
+  color: var(--gold);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  vertical-align: middle;
+}
+.admin-tag.hidden { display: none; }
+body.is-admin .user-chip:first-of-type { border-color: var(--gold); }
+body.is-admin header { border-bottom-color: var(--gold); }
+.seat .kick { margin-top: 8px; padding: 3px 12px; font-size: 0.75rem; border-color: var(--red); color: var(--red); background: transparent; }
+.seat .kick:hover:not(:disabled) { background: rgba(239, 100, 97, 0.15); }
+.r-players li .kick { padding: 2px 10px; font-size: 0.72rem; border-color: var(--red); color: var(--red); background: transparent; }

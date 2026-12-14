@@ -16,6 +16,7 @@ const { createOnlineManager } = require('./table');
 
 const START_CHIPS = 1000;
 const REFILL_CHIPS = 500;
+const KICK_BAN_MS = 2 * 60 * 1000; // admin attıktan sonra oyuncu 2 dakika geri giremez
 const DAILY_CHIPS = 1000; // günlük ücretsiz jeton
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -113,6 +114,7 @@ function createApp(options) {
       dailyChips: DAILY_CHIPS,
       refillAvailable: u.chips < MIN_BET,
       refillChips: REFILL_CHIPS,
+      admin: !!u.is_admin,
     };
   }
 
@@ -320,6 +322,17 @@ function createApp(options) {
       return { tableId: online.tableOf(user.id) };
     },
 
+    // Admin: oyuncuyu masasından at (kısa süre geri giremez)
+    'POST /api/admin/kick': async (ctx) => {
+      const user = await requireUser(ctx);
+      if (!user.is_admin) throw new HttpError(403, 'Bu işlem için yetkin yok.');
+      const name = ctx.body.name;
+      if (typeof name !== 'string' || !name || name.length > 40) throw new HttpError(400, 'Geçersiz kullanıcı.');
+      const r = await online.kickByName(user.id, name, KICK_BAN_MS);
+      if (!r) throw new HttpError(404, 'Bu kullanıcı şu an bir masada değil.');
+      return { ok: true, name: r.name };
+    },
+
     'POST /api/online/leave': async (ctx) => {
       await online.leave((await requireUser(ctx)).id);
       return { ok: true };
@@ -479,6 +492,27 @@ function createApp(options) {
   let timers = [];
   server.refundedAtStart = 0;
 
+  // Admin hesabı: kullanıcı adı ve şifre koda yazılmaz, ortam değişkeninden (ADMIN_USERNAME / ADMIN_PASSWORD) gelir.
+  // Hesap yoksa açılır; varsa admin yapılır ve şifresi o değere ayarlanır.
+  async function seedAdmin() {
+    if (!opts.adminUsername || !opts.adminPassword) return;
+    const err = auth.validateUsername(opts.adminUsername) || auth.validatePassword(opts.adminPassword);
+    if (err) {
+      console.error('Admin ayarı geçersiz, admin hesabı oluşturulmadı: ' + err);
+      return;
+    }
+    let row = await store.findUserByName(opts.adminUsername);
+    if (!row) {
+      const { salt, hash } = await auth.hashPassword(opts.adminPassword);
+      const id = await store.createUser({ username: opts.adminUsername, passSalt: salt, passHash: hash, chips: START_CHIPS });
+      row = await store.findUserById(id);
+    } else if (!(await auth.verifyPassword(opts.adminPassword, row.pass_salt, row.pass_hash))) {
+      const { salt, hash } = await auth.hashPassword(opts.adminPassword);
+      await store.setPassword(row.id, salt, hash);
+    }
+    if (!row.is_admin) await store.setAdmin(row.id, true);
+  }
+
   async function sweep() {
     const r = await store.sweepOrphans(staleMs);
     server.refundedAtStart += r.refunded;
@@ -492,6 +526,7 @@ function createApp(options) {
 
   server.ready = (async () => {
     await store.init();
+    await seedAdmin();
     await store.purgeExpiredSessions();
     await sweep(); // önceki çalışmadan kalan yarım tur bahislerini iade et
     const hb = setInterval(() => {
@@ -544,6 +579,8 @@ if (require.main === module) {
     databaseUrl,
     secureCookies: process.env.SECURE_COOKIES === '1',
     trustProxy: process.env.TRUST_PROXY === '1',
+    adminUsername: process.env.ADMIN_USERNAME || '',
+    adminPassword: process.env.ADMIN_PASSWORD || '',
   });
 
   server.ready
