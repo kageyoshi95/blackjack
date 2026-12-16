@@ -549,3 +549,37 @@ body.is-admin header { border-bottom-color: var(--gold); }
 .seat .kick { margin-top: 8px; padding: 3px 12px; font-size: 0.75rem; border-color: var(--red); color: var(--red); background: transparent; }
 .seat .kick:hover:not(:disabled) { background: rgba(239, 100, 97, 0.15); }
 .r-players li .kick { padding: 2px 10px; font-size: 0.72rem; border-color: var(--red); color: var(--red); background: transparent; }
+
+/* Jackpot */
+.jp-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 8px 0 14px; padding: 8px 14px; border: 1px solid var(--gold); border-radius: 10px; background: rgba(229, 72, 61, 0.07); }
+.jp-label { color: var(--gold); font-size: 0.7rem; font-weight: 700; letter-spacing: 1.6px; }
+.jp-pool { font-family: var(--serif); font-size: 1.5rem; font-weight: 700; }
+.jp-rule { color: var(--muted); font-size: 0.75rem; }
+.jp-win { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); z-index: 50; max-width: min(92vw, 560px); padding: 14px 22px; border: 2px solid var(--gold); border-radius: 12px; background: #0a0a0a; color: var(--text); font-family: var(--serif); font-size: 1.15rem; font-weight: 700; text-align: center; box-shadow: 0 0 40px rgba(229, 72, 61, 0.45); animation: jpin 0.4s ease-out; }
+@keyframes jpin { from { transform: translate(-50%, -20px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+
+/* Slot makinesi */
+.slot-machine { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 10px 0; }
+.slot-window { position: relative; display: flex; gap: 8px; padding: 12px; border: 2px solid var(--gold); border-radius: 18px; background: #0b0b0c; box-shadow: 0 0 0 6px #131314, 0 12px 40px rgba(0, 0, 0, 0.6); }
+.slot-reel { width: 112px; height: 112px; overflow: hidden; border-radius: 10px; background: #131314; border: 1px solid var(--line); }
+.slot-strip { will-change: transform; }
+.slot-cell { width: 112px; height: 112px; display: flex; align-items: center; justify-content: center; }
+.slot-line { position: absolute; left: 4px; right: 4px; top: 50%; height: 0; border-top: 1px dashed rgba(229, 72, 61, 0.5); pointer-events: none; }
+.slot-lever { background: none; border: 0; cursor: pointer; padding: 0; width: 56px; height: 140px; flex-shrink: 0; }
+.slot-lever:disabled { cursor: default; opacity: 0.6; }
+.slot-lever svg { width: 100%; height: 100%; overflow: visible; }
+.slot-lever .rod, .slot-lever .knob { transition: transform 0.25s ease-in, d 0.25s; transform-origin: 30px 142px; }
+.slot-lever.pulled .knob { animation: leverdown 0.7s ease-in-out; }
+@keyframes leverdown { 0% { transform: translateY(0); } 40% { transform: translateY(78px) scaleY(0.9); } 100% { transform: translateY(0); } }
+.slot-panel { align-items: center; text-align: center; }
+.slot-pt-title { margin: 22px 0 8px; font-size: 1.1rem; font-family: var(--serif); }
+.slot-paytable { list-style: none; margin: 0 0 20px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 14px; }
+.slot-paytable li { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 0.85rem; }
+.slot-paytable .pt-syms { display: inline-flex; gap: 2px; flex-shrink: 0; min-width: 84px; }
+.pt-any { width: 26px; text-align: center; color: var(--muted); }
+@media (max-width: 520px) {
+  .slot-reel, .slot-cell { width: 88px; height: 88px; }
+  .slot-cell svg { width: 58px; height: 58px; }
+  .slot-lever { width: 40px; height: 110px; }
+  .slot-machine { gap: 8px; }
+}

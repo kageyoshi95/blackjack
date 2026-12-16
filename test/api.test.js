@@ -656,3 +656,92 @@ test('admin: masadaki oyuncuyu API ile atar; atılan geri giremez; masada olmaya
     assert.match(again.json.error, /Admin seni masadan attı/);
     assert.strictEqual((await a.req('POST', '/api/admin/kick', { name: '' })).status, 400);
   }));
+
+// ---------- Slot makinesi ----------
+
+const SLOTS = require('../server/slots.js');
+// Şeritteki sembolün ilk sırasını verir; sabit zar: her makara için bir sıra
+const at = (sym) => SLOTS.STRIP.indexOf(sym);
+async function withSlotServer(indices, fn) {
+  const backend = makeBackend();
+  let i = 0;
+  const server = createApp({ store: backend.store, storeIsRemote: USE_PG, slotRng: () => indices[i++ % indices.length] });
+  await server.ready;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await fn('http://127.0.0.1:' + server.address().port, backend.store);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await backend.close();
+  }
+}
+
+test('slot: kurallar (3 aynı, kiraz, hiçbiri, jackpot yalnız en yüksek bahisle)', () => {
+  const ev = (r, bet = 10) => SLOTS.evaluate(r, bet);
+  assert.strictEqual(ev(['lemon', 'lemon', 'lemon']).multiplier, 6);
+  assert.strictEqual(ev(['cherry', 'cherry', 'cherry']).multiplier, 8);
+  assert.strictEqual(ev(['cherry', 'cherry', 'bell']).multiplier, 2);
+  assert.strictEqual(ev(['bell', 'cherry', 'lemon']).multiplier, 1);
+  assert.strictEqual(ev(['bell', 'lemon', 'bar']).multiplier, 0);
+  assert.strictEqual(ev(['seven', 'seven', 'seven'], 10).multiplier, 100);
+  assert.strictEqual(ev(['seven', 'seven', 'seven'], 10).jackpot, false);
+  assert.strictEqual(ev(['seven', 'seven', 'seven'], 100).jackpot, true);
+  assert.strictEqual(SLOTS.STRIP.length, 20);
+  // geri dönüş oranı ev lehine: tüm 8000 kombinasyonun ortalaması 1'in altında
+  let ret = 0;
+  for (const a of SLOTS.STRIP) for (const b of SLOTS.STRIP) for (const c of SLOTS.STRIP) ret += ev([a, b, c], 10).multiplier;
+  const rtp = ret / SLOTS.STRIP.length ** 3;
+  assert.ok(rtp > 0.85 && rtp < 0.97, 'RTP ' + rtp);
+});
+
+test('slot: çevirme jeton ve istatistik günceller; kazanç ödenir; geçersiz bahis ve yetmeyen jeton reddedilir', () =>
+  withSlotServer([at('lemon'), at('lemon'), at('lemon')], async (base, store) => {
+    const c = client(base);
+    await register(c, 'Slotcu');
+    assert.strictEqual((await c.req('POST', '/api/slots/spin', { bet: 7 })).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/slots/spin', { bet: '10' })).status, 400);
+    const r = await c.req('POST', '/api/slots/spin', { bet: 50 });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(r.json.reels, ['lemon', 'lemon', 'lemon']);
+    assert.strictEqual(r.json.payout, 300);
+    assert.strictEqual(r.json.net, 250);
+    assert.strictEqual(r.json.user.chips, 1250);
+    const id = (await store.findUserByName('Slotcu')).id;
+    await store.setChips(id, 5);
+    assert.strictEqual((await c.req('POST', '/api/slots/spin', { bet: 10 })).status, 400, 'yetmiyor');
+    assert.strictEqual((await c.req('GET', '/api/me')).json.user.chips, 5, 'reddedilen çevirme jeton düşmez');
+    assert.strictEqual((await client(base).req('POST', '/api/slots/spin', { bet: 10 })).status, 401);
+  }));
+
+test('slot: kaybedilen bahis havuzu besler; 100 jetonla 7-7-7 havuzun hepsini alır, havuz tohuma döner', async () => {
+  const seq = [at('bell'), at('lemon'), at('bar'), at('seven'), at('seven'), at('seven')];
+  await withSlotServer(seq, async (base) => {
+    const c = client(base);
+    await register(c, 'Jackpotcu');
+    const lose = await c.req('POST', '/api/slots/spin', { bet: 100 }); // bell lemon bar: kayıp, ev 100 kazandı -> +3
+    assert.strictEqual(lose.json.payout, 0);
+    assert.strictEqual(lose.json.pool, 1003);
+    const win = await c.req('POST', '/api/slots/spin', { bet: 100 }); // seven x3
+    assert.strictEqual(win.json.jackpot, true);
+    assert.strictEqual(win.json.payout, 1003);
+    assert.strictEqual(win.json.user.chips, 1000 - 100 - 100 + 1003);
+    assert.strictEqual(win.json.pool, 1000);
+    const info = await c.req('GET', '/api/slots');
+    assert.strictEqual(info.json.pool, 1000);
+    assert.deepStrictEqual(info.json.bets, [10, 25, 50, 100]);
+  });
+});
+
+test('slot: masadayken oynanamaz; eşzamanlı çevirmelerde jeton tam olarak başarılı çevirme kadar düşer', () =>
+  withSlotServer([at('bell'), at('lemon'), at('bar')], async (base) => {
+    const c = client(base);
+    await register(c, 'Masalici');
+    assert.strictEqual((await c.req('POST', '/api/online/join', { table: 't1' })).status, 200);
+    assert.strictEqual((await c.req('POST', '/api/slots/spin', { bet: 10 })).status, 400);
+    await c.req('POST', '/api/online/leave', {});
+    const rs = await Promise.all([c.req('POST', '/api/slots/spin', { bet: 10 }), c.req('POST', '/api/slots/spin', { bet: 10 })]);
+    assert.ok(rs.every((x) => x.status === 200 || x.status === 400));
+    const ok = rs.filter((x) => x.status === 200).length;
+    assert.ok(ok >= 1);
+    assert.strictEqual((await c.req('GET', '/api/me')).json.user.chips, 1000 - 10 * ok, 'her başarılı çevirme tam bir kez düştü');
+  }));

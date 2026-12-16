@@ -316,3 +316,17 @@ test('rulet: gerçek rastgelelik 0-36 aralığında kalır ve her sayı çıkabi
   assert.strictEqual(seen.size, 37);
   await t.finish();
 });
+
+// ---------- Jackpot ----------
+
+test('jackpot (rulet): kaybeden bahisler havuzu besler', async () => {
+  const t = await setup(() => 17);
+  await t.addUser('ali');
+  await t.join('ali');
+  t.connect('ali');
+  await t.mgr.init();
+  await t.bet('ali', 'red', 0, 100); // 17 siyah: ev 100 kazanır -> havuza 3
+  await until(() => t.view('ali').phase === 'results', 'results');
+  assert.strictEqual(t.mgr.jackpotPool(), 1003);
+  await t.finish();
+});

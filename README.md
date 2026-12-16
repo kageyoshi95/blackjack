@@ -28,6 +28,7 @@ Jetonla oynanan, **gerçek para içermeyen** çok oyunculu blackjack. Bota karş
 - **Tek kazanan hepsini alır:** online blackjack masasında bir turu sadece 1 kişi kazanırsa kaybedenlerin bahisleri de ona gider. 2 veya daha fazla kazanan varsa herkes kendi payını alır
 - **Rulet (Avrupa, tek sıfır):** herkes aynı çarkı izler. Sayı, düz, düzine, sütun, kırmızı/siyah, tek/çift, 1-18/19-36 bahisleri. Sonuç sunucuda `crypto.randomInt` ile seçilir, bahisler çark dönmeden önce emanete alınır
 - **Çek:** jetonu 10'un altına düşen oyuncu ana menüden 500 jetonluk çek alır (atomik tek SQL komutu, çift tıklamayla iki kez alınamaz)
+- **Slot makinesi:** ayrı bir oyun modu; kollu 3 makaralı meyve slotu (kiraz, limon, portakal, üzüm, çan, BAR, 7). Bahis 10/25/50/100, yaklaşık %92 geri ödeme. Jackpot havuzu blackjack, rulet ve slot masalarının evin kazancının %3'üyle dolar (1000'den başlar); 100 jetonla 7-7-7 gelirse havuzun tamamını alırsın. Online masada ya da aktif bot elinde slot oynanamaz.
 - **Admin:** `ADMIN_USERNAME` ve `ADMIN_PASSWORD` ortam değişkenleriyle tanımlanan hesap (şifre koda yazılmaz). Dolu masaya girebilir, masadaki oyuncuyu atabilir (atılan 2 dakika geri giremez), adının yanında ADMIN etiketi görünür
 - **İstatistikler:** oynanan, kazanılan, kaybedilen, beraberlik ve kazanma oranı
 - **Kişiselleştirilebilir tema:** hazır temalar veya kendi seçtiğin renkler (hesaba kaydedilir)

@@ -11,6 +11,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const auth = require('./auth');
+const slots = require('./slots');
 const { createGameManager, publicRound, GameError, MIN_BET, BJ } = require('./botgame');
 const { createOnlineManager } = require('./table');
 
@@ -41,7 +42,7 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy':
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'",
 };
 
 class HttpError extends Error {
@@ -87,6 +88,7 @@ function createApp(options) {
     // Masa her güncellendiğinde oyuncuya güncel jeton/istatistik de gönderilir
     payload: (userId, tableView, userRow) => ({ user: userRow ? publicUser(userRow) : null, table: tableView }),
   });
+  const slotBusy = new Set(); // aynı anda iki slot çevirmesi olmasın
   const fails = new Map(); // kullanıcı adı -> { count, until }
 
   // ---------- Yardımcılar ----------
@@ -310,7 +312,7 @@ function createApp(options) {
     // ---- Online masalar ----
     'GET /api/online/tables': async (ctx) => {
       const user = await requireUser(ctx);
-      return { tables: online.list(), tableId: online.tableOf(user.id) };
+      return { tables: online.list(), tableId: online.tableOf(user.id), jackpot: online.jackpotPool() };
     },
 
     'POST /api/online/join': async (ctx) => {
@@ -370,6 +372,42 @@ function createApp(options) {
     },
 
     // Jetonu biten oyuncuya çek (ana menüden). Eski adres de çalışır.
+    // ---- Slot makinesi ----
+    'GET /api/slots': async (ctx) => {
+      await requireUser(ctx);
+      return Object.assign(slots.paytable(), { pool: online.jackpotPool() });
+    },
+
+    'POST /api/slots/spin': async (ctx) => {
+      const user = await requireUser(ctx);
+      const bet = ctx.body.bet;
+      if (!slots.BETS.includes(bet)) throw new GameError('Geçersiz bahis.');
+      // Masadayken emanet karışmasın; bot turu da bitmeli
+      if (online.tableOf(user.id)) throw new GameError('Masadayken slot oynanamaz. Önce masadan ayrıl.');
+      if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
+      if (slotBusy.has(user.id)) throw new GameError('Önceki çevirme bitmedi.');
+      slotBusy.add(user.id);
+      try {
+        // Bahis emanete alınır; sonuç yazılınca ödenir, arada sunucu çökerse iade edilir
+        if (!(await store.stake(user.id, bet))) throw new GameError('Jetonun yetmiyor.');
+        const reels = slots.spin(opts.slotRng);
+        const ev = slots.evaluate(reels, bet);
+        let payout = ev.multiplier * bet;
+        let jackpotWin = 0;
+        if (ev.jackpot) {
+          const r = await online.jackpotPay([user.id]); // havuz tek işlemde hesaba yatar
+          jackpotWin = r ? r.amount : 0;
+        } else {
+          await online.jackpotRake(bet - payout);
+        }
+        const total = payout + jackpotWin;
+        const row = await store.settle(user.id, payout, total > bet ? 'win' : total < bet ? 'lose' : 'push');
+        return { reels, bet, payout: total, net: total - bet, kind: ev.kind, jackpot: ev.jackpot, pool: online.jackpotPool(), user: publicUser(row) };
+      } finally {
+        slotBusy.delete(user.id);
+      }
+    },
+
     'POST /api/refill': (ctx) => refillRoute(ctx),
     'POST /api/bot/refill': (ctx) => refillRoute(ctx),
   };
@@ -527,6 +565,7 @@ function createApp(options) {
   server.ready = (async () => {
     await store.init();
     await seedAdmin();
+    await online.init();
     await store.purgeExpiredSessions();
     await sweep(); // önceki çalışmadan kalan yarım tur bahislerini iade et
     const hb = setInterval(() => {

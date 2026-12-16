@@ -697,3 +697,45 @@ test('rulet masasına da admin dolu olsa girer', async () => {
   assert.strictEqual(t.mgr.get('r1').seats.length, 12);
   await t.finish();
 });
+
+// ---------- Jackpot ----------
+
+test('jackpot: kaybeden bahislerden %3 havuza girer, küsurat kaybolmaz; kazanan yoksa havuz büyür', async () => {
+  // ali 10+8=18 stand, krupiye 10+9=19: ali 100 kaybeder -> ev kazancı 100 -> havuza 3
+  const t = await setup(['10', '10', '8', '9']);
+  await t.addUser('ali');
+  await t.join('ali');
+  t.connect('ali');
+  await t.mgr.bet(t.users.ali, 100);
+  await until(() => view(t, 'ali').phase === 'playing', 'playing');
+  await t.mgr.act(t.users.ali, 'stand');
+  await until(() => view(t, 'ali').phase === 'results', 'results');
+  assert.strictEqual(t.mgr.jackpotPool(), 1003);
+  assert.strictEqual(view(t, 'ali').jackpot.pool, 1003, 'havuz masa durumunda da görünür');
+  // küsurat: 10 jetonluk ev kazancı 0.3 eder; art arda biriktirilince toplanır
+  const { createJackpot } = require('../server/jackpot.js');
+  const jp = createJackpot(t.store);
+  await jp.load();
+  const before = jp.pool;
+  let added = 0;
+  for (let i = 0; i < 10; i++) added += await jp.rake(10);
+  assert.strictEqual(added, 3, '10 kez 10 jetonun %3 = 3 jeton');
+  assert.strictEqual(jp.pool, before + 3);
+  await t.finish();
+});
+
+test('jackpot: birden fazla kazanan havuzu eşit böler, kalan ilk kazanana gider (tek işlemde)', async () => {
+  const t = await setup(['10']);
+  await t.addUser('a', 0);
+  await t.addUser('b', 0);
+  await t.addUser('c', 0);
+  await t.store.jackpotGet(1000);
+  await t.store.jackpotAdd(1, 1000); // havuz 1001
+  const r = await t.store.jackpotPay([t.users.a, t.users.b, t.users.c], 1000);
+  assert.deepStrictEqual(r, { amount: 1001, each: 333, pool: 1000 });
+  assert.strictEqual(await t.chips('a'), 335, '333 + kalan 2');
+  assert.strictEqual(await t.chips('b'), 333);
+  assert.strictEqual(await t.chips('c'), 333);
+  assert.strictEqual(await t.store.jackpotGet(1000), 1000);
+  await t.finish();
+});

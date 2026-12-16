@@ -76,6 +76,11 @@ const SCHEMA = `
     boot_id   TEXT PRIMARY KEY,
     last_seen BIGINT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS jackpot (
+    id   INTEGER PRIMARY KEY CHECK (id = 1),
+    pool BIGINT NOT NULL
+  );
 `;
 
 function createPgStore(pool, options) {
@@ -171,6 +176,33 @@ function createPgStore(pool, options) {
     },
     async setTheme(userId, themeJson) {
       await query('UPDATE users SET theme = $1 WHERE id = $2 RETURNING id', [themeJson, userId]);
+    },
+    async jackpotGet(seed) {
+      await query('INSERT INTO jackpot (id, pool) VALUES (1, $1::bigint) ON CONFLICT (id) DO NOTHING RETURNING id', [seed]);
+      const r = await query('SELECT pool FROM jackpot WHERE id = 1');
+      return num(r.rows[0].pool);
+    },
+    async jackpotAdd(n, seed) {
+      return withTx(async (c) => {
+        await c.query('INSERT INTO jackpot (id, pool) VALUES (1, $1::bigint) ON CONFLICT (id) DO NOTHING RETURNING id', [seed]);
+        const r = await c.query('UPDATE jackpot SET pool = pool + $1::bigint WHERE id = 1 RETURNING pool', [n]);
+        return num(r.rows[0].pool);
+      });
+    },
+    // Havuzu kazananlara eşit böl (kalan ilk kazanana), havuzu tohuma döndür; hepsi tek işlemde
+    async jackpotPay(userIds, seed) {
+      return withTx(async (c) => {
+        await c.query('INSERT INTO jackpot (id, pool) VALUES (1, $1::bigint) ON CONFLICT (id) DO NOTHING RETURNING id', [seed]);
+        const r = await c.query('SELECT pool FROM jackpot WHERE id = 1 FOR UPDATE');
+        const amount = num(r.rows[0].pool);
+        const each = Math.floor(amount / userIds.length);
+        const rest = amount - each * userIds.length;
+        for (let i = 0; i < userIds.length; i++) {
+          await c.query('UPDATE users SET chips = chips + $1::bigint WHERE id = $2 RETURNING id', [each + (i === 0 ? rest : 0), userIds[i]]);
+        }
+        await c.query('UPDATE jackpot SET pool = $1::bigint WHERE id = 1 RETURNING pool', [seed]);
+        return { amount, each, pool: seed };
+      });
     },
     async setAdmin(userId, flag) {
       await query('UPDATE users SET is_admin = $1::int WHERE id = $2 RETURNING id', [flag ? 1 : 0, userId]);

@@ -70,6 +70,12 @@
           <span class="mode-desc">Diğer oyuncularla aynı masada, aynı krupiyeye karşı oyna.</span>
           <span class="badge">Yeni</span>
         </button>
+        <button class="mode-card" id="mode-slots" type="button">
+          <span class="mode-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="6" width="19" height="20" rx="3"/><path d="M9 12h11v7H9zM14.5 12v7"/><path d="M24 11h3v7M27 18l-1 4"/><circle cx="27" cy="9" r="2"/></svg></span>
+          <span class="mode-name">Slot</span>
+          <span class="mode-desc">Kolu çek, 7-7-7 ile jackpot havuzunu kap.</span>
+          <span class="badge">Yeni</span>
+        </button>
         <button class="mode-card" id="mode-roulette" type="button">
           <span class="mode-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11"/><circle cx="16" cy="16" r="6"/><circle cx="16" cy="16" r="1.5"/><path d="M16 5v5M16 22v5M5 16h5M22 16h5M8.2 8.2l3.5 3.5M20.3 20.3l3.5 3.5M23.8 8.2l-3.5 3.5M11.7 20.3l-3.5 3.5"/></svg></span>
           <span class="mode-name">Rulet</span>
@@ -129,6 +135,11 @@
     <!-- Online lobi -->
     <section id="view-lobby" class="view hidden">
       <h1>Online masalar</h1>
+      <div class="jp-bar" aria-label="Jackpot havuzu">
+        <span class="jp-label">JACKPOT</span>
+        <span class="jp-pool">1.000</span>
+        <span class="jp-rule">Slot makinesinde 100 jetonla 7-7-7 ile kazanılır</span>
+      </div>
       <p class="muted">Bir masa seç ve otur. Blackjack masalarında 5 koltuk var, herkes aynı krupiyeye karşı oynar. Rulet masasında herkes aynı çarkı izler.</p>
       <div id="lobby-list" class="lobby-list"></div>
       <button class="btn" id="lobby-back" type="button">← Ana sayfa</button>
@@ -142,6 +153,11 @@
           <button class="btn small chat-toggle" id="chat-toggle" type="button">💬 Sohbet <span id="chat-unread" class="count hidden">0</span></button>
           <button class="btn small ghost" id="t-leave" type="button">Masadan ayrıl</button>
         </div>
+      </div>
+      <div class="jp-bar" aria-label="Jackpot havuzu">
+        <span class="jp-label">JACKPOT</span>
+        <span class="jp-pool">1.000</span>
+        <span class="jp-rule">Slot makinesinde 100 jetonla 7-7-7 ile kazanılır</span>
       </div>
       <div class="table">
         <div class="zone">
@@ -187,6 +203,42 @@
       </div>
     </section>
 
+    <!-- Jackpot kazanma bildirimi -->
+    <div id="jp-win" class="jp-win hidden" role="status"></div>
+
+    <!-- Slot makinesi -->
+    <section id="view-slots" class="view hidden">
+      <div class="table-head">
+        <strong>Slot makinesi</strong>
+        <div class="table-head-btns"><button class="btn small ghost" id="slot-back" type="button">← Ana sayfa</button></div>
+      </div>
+      <div class="jp-bar" aria-label="Jackpot havuzu">
+        <span class="jp-label">JACKPOT</span>
+        <span class="jp-pool" id="slot-pool">1.000</span>
+        <span class="jp-rule">100 jetonla 7-7-7 gelirse havuzun hepsi senin</span>
+      </div>
+      <div class="slot-machine">
+        <div class="slot-window">
+          <div class="slot-reel"><div class="slot-strip" id="slot-strip-0"></div></div>
+          <div class="slot-reel"><div class="slot-strip" id="slot-strip-1"></div></div>
+          <div class="slot-reel"><div class="slot-strip" id="slot-strip-2"></div></div>
+          <div class="slot-line" aria-hidden="true"></div>
+        </div>
+        <button class="slot-lever" id="slot-lever" type="button" aria-label="Kolu çek">
+          <svg viewBox="0 0 60 150" aria-hidden="true"><path class="rod" d="M30 140 V50" fill="none" stroke="#9a9aa0" stroke-width="5" stroke-linecap="round"/><circle class="knob" cx="30" cy="34" r="20" fill="#e5483d33" stroke="#e5483d" stroke-width="3"/><circle cx="30" cy="142" r="8" fill="#131314" stroke="#9a9aa0" stroke-width="3"/></svg>
+        </button>
+      </div>
+      <div id="slot-message" class="message"></div>
+      <div class="panel slot-panel">
+        <div class="bet-line">Bahis</div>
+        <div id="slot-bets" class="chip-row"></div>
+        <div id="slot-hint" class="muted tiny"></div>
+        <div class="btn-row"><button class="btn primary" id="slot-spin" type="button">Çevir</button></div>
+      </div>
+      <h2 class="slot-pt-title">Ödeme tablosu</h2>
+      <ul id="slot-paytable" class="slot-paytable"></ul>
+    </section>
+
     <!-- Rulet masası -->
     <section id="view-roulette" class="view hidden">
       <div class="table-head">
@@ -195,6 +247,11 @@
           <button class="btn small chat-toggle" id="r-chat-toggle" type="button">💬 Sohbet <span id="r-chat-unread" class="count hidden">0</span></button>
           <button class="btn small ghost" id="r-leave" type="button">Masadan ayrıl</button>
         </div>
+      </div>
+      <div class="jp-bar" aria-label="Jackpot havuzu">
+        <span class="jp-label">JACKPOT</span>
+        <span class="jp-pool">1.000</span>
+        <span class="jp-rule">Slot makinesinde 100 jetonla 7-7-7 ile kazanılır</span>
       </div>
       <div class="r-top">
         <div class="r-wheel-box">
@@ -266,6 +323,7 @@
   <script src="js/api.js"></script>
   <script src="js/sound.js"></script>
   <script src="js/roulette.js"></script>
+  <script src="js/slots.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

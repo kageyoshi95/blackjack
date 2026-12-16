@@ -17,6 +17,8 @@
  */
 'use strict';
 
+const { createJackpot } = require('./jackpot');
+
 const BJ = require('../public/js/engine.js');
 const { GameError } = require('./botgame');
 
@@ -75,6 +77,22 @@ class Table {
     this.chatSeq = 0;
     this.kind = 'blackjack';
     this.maxSeats = MAX_SEATS;
+    this.jackpot = deps.jackpot || null; // tüm masaların paylaştığı havuz
+  }
+
+  // Masa durumuna eklenen jackpot bilgisi (havuz slot makinesinde kazanılır)
+  jackpotView() {
+    return { pool: this.jackpot ? this.jackpot.pool : 0 };
+  }
+
+  // Evin tur kazancının bir kısmı havuza girer
+  async feedJackpot(houseNet) {
+    if (!this.jackpot) return;
+    try {
+      await this.jackpot.rake(houseNet);
+    } catch (e) {
+      console.error('Jackpot havuzu güncellenemedi:', e);
+    }
   }
 
   // Rulet komutları blackjack masasında geçersiz (RouletteTable bunu değiştirir)
@@ -332,6 +350,7 @@ class Table {
       name: this.name,
       phase: this.phase,
       round: this.round,
+      jackpot: this.jackpotView(),
       turnSeat: this.turnSeat,
       deadlineIn: this.deadline ? Math.max(0, this.deadline - now) : null,
       dealerHidden: this.dealerHidden,
@@ -731,6 +750,9 @@ class Table {
       }
     }
 
+    // Evin bu turdaki kazancının bir kısmı jackpot havuzuna girer
+    await this.feedJackpot(results.reduce((t, r) => t + r.staked - r.payout, 0));
+
     this.phase = 'results';
     this.deadline = Date.now() + this.t.resultMs;
     this.broadcast();
@@ -752,18 +774,19 @@ function createOnlineManager(options) {
   const payload = options.payload || ((userId, view) => ({ table: view }));
   const tableCount = options.tableCount || 4;
 
+  const jackpot = options.jackpot || createJackpot(store);
   const tables = new Map();
   const userTable = new Map(); // kullanıcı id -> masa
   const kicked = new Map(); // userId -> yeniden girebileceği zaman (admin attıysa)
 
   for (let i = 1; i <= tableCount; i++) {
-    tables.set('t' + i, new Table('t' + i, 'Masa ' + i, { store, timing, shoeFactory, payload }));
+    tables.set('t' + i, new Table('t' + i, 'Masa ' + i, { store, timing, shoeFactory, payload, jackpot }));
   }
   // Rulet masaları (herkes aynı çarkı izler). Döngüsel içe aktarma olmasın diye burada yüklenir.
   const { RouletteTable } = require('./roulette');
   const rouletteCount = options.rouletteCount === undefined ? 1 : options.rouletteCount;
   for (let i = 1; i <= rouletteCount; i++) {
-    tables.set('r' + i, new RouletteTable('r' + i, 'Rulet ' + i, { store, timing, payload, rng: options.rng }));
+    tables.set('r' + i, new RouletteTable('r' + i, 'Rulet ' + i, { store, timing, payload, rng: options.rng, jackpot }));
   }
 
   const hb = setInterval(() => tables.forEach((t) => t.heartbeat()), 15000);
@@ -786,6 +809,10 @@ function createOnlineManager(options) {
         phase: t.phase,
       }));
     },
+    init: () => jackpot.load(),
+    jackpotPool: () => jackpot.pool,
+    jackpotRake: (n) => jackpot.rake(n),
+    jackpotPay: (ids) => jackpot.pay(ids),
     tableOf: (userId) => (userTable.get(userId) ? userTable.get(userId).id : null),
     get: (id) => tables.get(id),
     hasStakes: () => [...tables.values()].some((t) => t.hasStakes()),

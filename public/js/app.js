@@ -10,7 +10,7 @@
 
   const CHIP_VALUES = [10, 25, 50, 100, 500];
   const MIN_BET = 10;
-  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table', 'roulette'];
+  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table', 'roulette', 'slots'];
 
   // Animasyon: her kart arasında bu kadar ms beklenir
   const STEP_MS = 380;
@@ -193,8 +193,23 @@
   }
 
   // Gelen masa durumunu doğru ekrana çiz
+  // Jackpot: havuz tutarını güncelle, yeni bir kazanan varsa duyur
+  function updateJackpot(j) {
+    if (!j) return;
+    document.querySelectorAll('.jp-pool').forEach((n) => (n.textContent = j.pool.toLocaleString('tr-TR')));
+  }
+
+  // Slot makinesinde jackpot kazanınca büyük bildirim
+  function showJackpotWin(text) {
+    const box = $('jp-win');
+    box.textContent = text;
+    box.classList.remove('hidden');
+    setTimeout(() => box.classList.add('hidden'), 6000);
+  }
+
   function paintTable() {
     if (!online.view) return;
+    updateJackpot(online.view.jackpot);
     if (state.view === 'roulette') RouletteUI.update(online.view);
     else if (state.view === 'table') renderTable();
   }
@@ -563,7 +578,10 @@
     try {
       const res = await Api.tables();
       state.tableId = res.tableId;
-      if (state.view === 'lobby') renderLobby(res.tables);
+      if (state.view === 'lobby') {
+        renderLobby(res.tables);
+        updateJackpot({ pool: res.jackpot, win: null });
+      }
     } catch (e) {
       if (e.status === 401) {
         state.user = null;
@@ -1012,6 +1030,22 @@
 
     $('mode-online').addEventListener('click', () => showView('lobby'));
     $('mode-roulette').addEventListener('click', () => joinTable('r1'));
+    $('mode-slots').addEventListener('click', () => {
+      showView('slots');
+      SlotsUI.open();
+    });
+    $('slot-back').addEventListener('click', () => showView('home'));
+    SlotsUI.init({
+      Api,
+      toast,
+      sound: (n) => BJSound.play(n),
+      getUser: () => state.user,
+      onUser: (u) => {
+        state.user = u;
+        $('hdr-chips').textContent = u.chips;
+      },
+      jackpotWin: showJackpotWin,
+    });
     $('r-leave').addEventListener('click', leaveTable);
     $('r-chat-toggle').addEventListener('click', () => setChatOpen(!$('chat').classList.contains('open')));
     RouletteUI.init({

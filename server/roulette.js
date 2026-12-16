@@ -225,6 +225,7 @@ class RouletteTable extends Table {
   async finishSpin() {
     this.clearTimer();
     const n = this.result;
+    let houseNet = 0;
     for (const s of this.seats) {
       if (!s || s.staked <= 0) continue;
       let payout = 0;
@@ -234,6 +235,7 @@ class RouletteTable extends Table {
         payout += b.payout;
       }
       s.net = payout - s.staked;
+      houseNet -= s.net;
       s.lastBets = s.bets.map((b) => ({ type: b.type, value: b.value, amount: b.amount }));
       try {
         s.user = await this.store.settle(s.userId, payout, s.net > 0 ? 'win' : s.net < 0 ? 'lose' : 'push');
@@ -242,6 +244,8 @@ class RouletteTable extends Table {
         console.error('Rulet ödemesi yazılamadı (kullanıcı ' + s.userId + '):', e);
       }
     }
+    // Evin kazancının bir kısmı jackpot havuzuna girer
+    await this.feedJackpot(houseNet);
     this.history.unshift(n);
     if (this.history.length > HISTORY_KEEP) this.history.pop();
     this.phase = 'results';
@@ -325,6 +329,7 @@ class RouletteTable extends Table {
       name: this.name,
       phase: this.phase,
       round: this.round,
+      jackpot: this.jackpotView(),
       deadlineIn: this.deadline ? Math.max(0, this.deadline - now) : null,
       spinMs: this.t.spinMs,
       result: showResult ? this.result : null,

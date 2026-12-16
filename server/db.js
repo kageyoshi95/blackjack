@@ -55,6 +55,11 @@ function openDb(file) {
       boot_id   TEXT PRIMARY KEY,
       last_seen INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS jackpot (
+      id   INTEGER PRIMARY KEY CHECK (id = 1),
+      pool INTEGER NOT NULL
+    );
   `);
   // Eski sürümden gelen veritabanı: emanet tablosunda sunucu kimliği sütunu yoksa ekle
   const cols = db.prepare('PRAGMA table_info(escrow)').all().map((c) => c.name);
@@ -117,6 +122,10 @@ function createStore(db, options) {
     deleteStaleInstances: db.prepare('DELETE FROM instances WHERE boot_id <> ? AND last_seen <= ?'),
     deleteInstance: db.prepare('DELETE FROM instances WHERE boot_id = ?'),
     claimDaily: db.prepare('UPDATE users SET chips = chips + ?, last_daily = ? WHERE id = ? AND last_daily < ?'),
+    jackpotInit: db.prepare('INSERT OR IGNORE INTO jackpot (id, pool) VALUES (1, ?)'),
+    jackpotGet: db.prepare('SELECT pool FROM jackpot WHERE id = 1'),
+    jackpotAdd: db.prepare('UPDATE jackpot SET pool = pool + ? WHERE id = 1'),
+    jackpotSet: db.prepare('UPDATE jackpot SET pool = ? WHERE id = 1'),
     claimRefill: db.prepare('UPDATE users SET chips = chips + ? WHERE id = ? AND chips < ?'),
     top: db.prepare('SELECT id, display_name, chips, played, won FROM users ORDER BY chips DESC, id ASC LIMIT ?'),
   };
@@ -177,6 +186,27 @@ function createStore(db, options) {
     setTheme: async (userId, themeJson) => {
       q.setTheme.run(themeJson, userId);
     },
+    jackpotGet: async (seed) => {
+      q.jackpotInit.run(seed);
+      return Number(q.jackpotGet.get().pool);
+    },
+    jackpotAdd: async (n, seed) =>
+      tx(() => {
+        q.jackpotInit.run(seed);
+        q.jackpotAdd.run(n);
+        return Number(q.jackpotGet.get().pool);
+      }),
+    // Havuzu kazananlara eşit böl (kalan ilk kazanana), havuzu tohuma döndür; hepsi tek işlemde
+    jackpotPay: async (userIds, seed) =>
+      tx(() => {
+        q.jackpotInit.run(seed);
+        const amount = Number(q.jackpotGet.get().pool);
+        const each = Math.floor(amount / userIds.length);
+        const rest = amount - each * userIds.length;
+        userIds.forEach((id, i) => q.addChips.run(each + (i === 0 ? rest : 0), id, 0));
+        q.jackpotSet.run(seed);
+        return { amount, each, pool: seed };
+      }),
     setAdmin: async (userId, flag) => {
       q.setAdmin.run(flag ? 1 : 0, userId);
     },
