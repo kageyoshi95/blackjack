@@ -83,7 +83,8 @@ Testler Postgres üzerinde de çalışır: `BJ_TEST_DB=pg node --test`
 | Yol | Açıklama |
 |---|---|
 | `public/` | Tarayıcı tarafı (HTML, CSS, JS) |
-| `public/js/roulette.js` | Rulet arayüzü (SVG çark, bahis tablosu) |
+| `public/js/roulette.js` | Rulet arayüzü (bahis tablosu, geçmiş) |
+| `public/js/wheel3d.js` | 3D görünümlü çark (canvas, kütüphanesiz) |
 | `public/js/engine.js` | Oyun kuralları. Sunucu ve testler de kullanır |
 | `server/server.js` | HTTP sunucusu ve API |
 | `server/table.js` | Online masalar (koltuklar, bahis, sıra, krupiye, ödemeler) |

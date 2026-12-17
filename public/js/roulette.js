@@ -50,7 +50,19 @@
 
   // ---------- Çark ----------
 
+  let w3d = null;
+
   function buildWheel() {
+    const cv = $('r-wheel3d');
+    if (cv && window.Wheel3D && cv.getContext) {
+      $('r-wheel').style.display = 'none';
+      cv.style.display = 'block';
+      w3d = window.Wheel3D.create(cv, { order: ORDER, red: RED });
+      w3d.rest(S.wheelDeg, null);
+      built = true;
+      return;
+    }
+    w3d = null;
     const root = $('r-wheel');
     root.replaceChildren();
     root.setAttribute('viewBox', '-124 -128 248 252');
@@ -117,7 +129,15 @@
     const jitter = (Math.random() - 0.5) * ANG * 0.5; // cebin içinde rastgele bir nokta
     const target = -(idx * ANG + jitter);
     const delta = (((target - S.wheelDeg) % 360) + 360) % 360;
+    const prevDeg = S.wheelDeg;
     S.wheelDeg += (animate ? 360 * 5 : 0) + delta;
+
+    if (w3d) {
+      clearTimeout(S.ballTimer);
+      if (animate) w3d.spin({ from: prevDeg, to: S.wheelDeg, idx, ms });
+      else w3d.rest(S.wheelDeg, idx);
+      return;
+    }
 
     const ballRot = $('r-ball-rot');
     const ballY = $('r-ball-y');
@@ -145,6 +165,7 @@
   }
 
   function idleBall() {
+    if (w3d) { if (!S.view || S.view.phase !== 'results') w3d.rest(S.wheelDeg, null); return; }
     const ballY = $('r-ball-y');
     const ballRot = $('r-ball-rot');
     clearTimeout(S.ballTimer);
@@ -400,6 +421,8 @@
     S.soundRound = null;
     S.wheelDeg = 0;
     built = false;
+    if (w3d) w3d.stop();
+    w3d = null;
     clearTimeout(S.ballTimer);
   }
 

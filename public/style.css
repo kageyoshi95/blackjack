@@ -482,11 +482,11 @@ h1 { margin: 0 0 16px; font-size: 1.7rem; font-family: var(--serif); }
 .r-top { display: grid; grid-template-columns: minmax(220px, 340px) 1fr; gap: 16px; align-items: start; margin-bottom: 8px; }
 .r-wheel-box { position: relative; width: 100%; max-width: 340px; margin: 0 auto; }
 .r-wheel { width: 100%; height: auto; display: block; filter: drop-shadow(0 6px 14px rgba(0,0,0,.45)); }
-.r-result-badge { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 800; color: #fff; border: 3px solid var(--gold); box-shadow: 0 0 18px rgba(0,0,0,.6); animation: rpop .35s ease-out; }
+.r-result-badge { position: absolute; right: 2px; top: 2px; transform: none; width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 800; color: #fff; border: 3px solid var(--gold); box-shadow: 0 0 18px rgba(0,0,0,.6); animation: rpop .35s ease-out; }
 .r-result-badge.red, .r-hist.red { background: #b3261e; }
 .r-result-badge.black, .r-hist.black { background: #1b1b1b; }
 .r-result-badge.green, .r-hist.green { background: #1a7a42; }
-@keyframes rpop { from { transform: translate(-50%, -50%) scale(.3); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+@keyframes rpop { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .r-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .r-history { display: flex; flex-wrap: wrap; gap: 6px; }
 .r-hist { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 13px; border: 1px solid rgba(255,255,255,.25); }
