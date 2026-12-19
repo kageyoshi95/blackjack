@@ -214,28 +214,39 @@
     function spin(o) {
       stop();
       const t0 = performance.now();
-      const ms = Math.max(1500, o.ms);
-      const dropAt = ms - 1500;
-      const REV = 7;
+      const ms = Math.max(2500, o.ms);
+      const dropDur = Math.min(2200, ms * 0.32);
+      const T1 = ms - dropDur; // topun dış yolda döndüğü süre
       const rotAt = (t) => o.from + (o.to - o.from) * easeOut(clamp01(t / ms));
       const pocketAbs = (t) => rotAt(t) + o.idx * ANG;
-      const free = (t) => pocketAbs(ms) - 360 * REV * (1 - easeOut(clamp01(t / ms)));
-      const offAtDrop = wrap180(free(dropAt) - pocketAbs(dropAt));
+      // Top çarktan bağımsız, saat yönünün tersine döner ve yavaşlar (hız hiç 0'a inmez, düşmeden önce ~200°/s)
+      const revs = 5 + Math.random() * 2.5;
+      const sweep = revs * 360;
+      const wEnd = 200; // °/s
+      const k = (sweep - (wEnd * T1) / 1000) / (T1 * T1);
+      const lead = 30 + Math.random() * 150;
+      const aEnd = pocketAbs(T1) + lead; // düşme anında cebe göre rastgele konum
+      const freeA = (t) => {
+        const rem = T1 - t;
+        return aEnd + (wEnd * rem) / 1000 + k * rem * rem;
+      };
+      const rel0 = lead + 360; // cebe göre başlangıç farkı: top (saat yönü tersine) bir tur daha dönüp cebe oturur
       function frame(now) {
         const t = Math.min(ms, now - t0);
         st.rot = rotAt(t);
         st.zoom = smooth(clamp01(t / 900)) * (1 - smooth(clamp01((t - (ms - 1400)) / 1000)));
-        if (t < dropAt) {
-          st.ball = { a: free(t), r: 143, z: 14, base: 14 };
+        if (t < T1) {
+          const near = clamp01((t - (T1 - 1500)) / 1500);
+          st.ball = { a: freeA(t), r: 143 - 4 * near, z: 14, base: 14 };
         } else {
-          const k = clamp01((t - dropAt) / 1500);
-          const fall = smooth(clamp01(k / 0.6));
-          const off = offAtDrop * (1 - smooth(clamp01(k / 0.55)));
-          const hop = Math.abs(Math.sin(k * Math.PI * 3.2)) * (1 - k) * 14 * (k > 0.45 ? 1 : 0);
-          const wob = Math.sin(k * 24) * (1 - k) * 2.5;
+          const kk = clamp01((t - T1) / dropDur);
+          const fall = smooth(clamp01((kk - 0.1) / 0.55));
+          const hop = kk > 0.5 ? Math.abs(Math.sin((kk - 0.5) * Math.PI * 5)) * (1 - kk) * 13 : 0;
+          const wob = kk > 0.5 ? Math.sin(kk * 30) * (1 - kk) * 3 : 0;
+          const rel = rel0 * Math.pow(1 - kk, 1.8);
           st.ball = {
-            a: pocketAbs(t) + off + wob * 0.4,
-            r: 143 + (100 - 143) * fall + (k > 0.45 ? wob : 0),
+            a: pocketAbs(t) + rel,
+            r: 139 + (100 - 139) * fall + wob,
             z: 14 + (8 - 14) * fall + hop,
             base: 14 + (8 - 14) * fall,
           };
