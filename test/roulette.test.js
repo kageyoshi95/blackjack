@@ -330,3 +330,28 @@ test('jackpot (rulet): kaybeden bahisler havuzu besler', async () => {
   assert.strictEqual(t.mgr.jackpotPool(), 1003);
   await t.finish();
 });
+
+// ---------- Herkesin bahsi görünür ----------
+
+test('rulet: masadaki herkesin bahsi (alan başına oyuncu tutarları) tüm oyunculara görünür', async () => {
+  const t = await setup(() => 0, { rouletteBetMs: 5000 });
+  await t.addUser('ali', 5000);
+  await t.addUser('veli');
+  await t.join('ali');
+  await t.join('veli');
+  await t.bet('ali', 'red', 0, 500);
+  await t.bet('ali', 'red', 0, 500);
+  await t.bet('ali', 'red', 0, 500);
+  await t.bet('veli', 'red', 0, 100);
+  await t.bet('veli', 'straight', 7, 10);
+  const v = t.view('veli');
+  assert.strictEqual(v.me, 'veli');
+  const red = v.spots.find((s) => s.type === 'red');
+  assert.deepStrictEqual(
+    red.by.slice().sort((a, b) => b.amount - a.amount),
+    [{ name: 'ali', amount: 1500 }, { name: 'veli', amount: 100 }]
+  );
+  assert.strictEqual(v.spots.length, 2);
+  assert.deepStrictEqual(t.view('ali').spots, v.spots, 'iki oyuncu aynı tabloyu görür');
+  await t.finish();
+});

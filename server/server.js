@@ -17,6 +17,7 @@ const { createOnlineManager } = require('./table');
 
 const START_CHIPS = 1000;
 const REFILL_CHIPS = 500;
+const MUTE_MS = 2 * 60 * 1000;
 const KICK_BAN_MS = 2 * 60 * 1000; // admin attıktan sonra oyuncu 2 dakika geri giremez
 const DAILY_CHIPS = 1000; // günlük ücretsiz jeton
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -335,6 +336,17 @@ function createApp(options) {
       return { ok: true, name: r.name };
     },
 
+    // Admin: oyuncuyu sohbette 2 dk susturur (masada kalır). off:true ile kaldırır.
+    'POST /api/admin/mute': async (ctx) => {
+      const user = await requireUser(ctx);
+      if (!user.is_admin) throw new HttpError(403, 'Bu işlem için yetkin yok.');
+      const name = ctx.body.name;
+      if (typeof name !== 'string' || !name || name.length > 40) throw new HttpError(400, 'Geçersiz kullanıcı.');
+      const r = online.muteByName(user.id, name, MUTE_MS, ctx.body.off === true);
+      if (!r) throw new HttpError(404, 'Bu kullanıcı şu an bir masada değil.');
+      return { ok: true, name: r.name };
+    },
+
     'POST /api/online/leave': async (ctx) => {
       await online.leave((await requireUser(ctx)).id);
       return { ok: true };
@@ -381,7 +393,9 @@ function createApp(options) {
     'POST /api/slots/spin': async (ctx) => {
       const user = await requireUser(ctx);
       const bet = ctx.body.bet;
-      if (!slots.BETS.includes(bet)) throw new GameError('Geçersiz bahis.');
+      const machine = slots.machineOf(ctx.body.machine === undefined ? 'm3' : ctx.body.machine);
+      if (!machine) throw new GameError('Geçersiz makine.');
+      if (!machine.bets.includes(bet)) throw new GameError('Geçersiz bahis.');
       // Masadayken emanet karışmasın; bot turu da bitmeli
       if (online.tableOf(user.id)) throw new GameError('Masadayken slot oynanamaz. Önce masadan ayrıl.');
       if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
@@ -390,8 +404,8 @@ function createApp(options) {
       try {
         // Bahis emanete alınır; sonuç yazılınca ödenir, arada sunucu çökerse iade edilir
         if (!(await store.stake(user.id, bet))) throw new GameError('Jetonun yetmiyor.');
-        const reels = slots.spin(opts.slotRng);
-        const ev = slots.evaluate(reels, bet);
+        const reels = slots.spin(opts.slotRng, machine.id);
+        const ev = slots.evaluate(reels, bet, machine.id);
         let payout = ev.multiplier * bet;
         let jackpotWin = 0;
         if (ev.jackpot) {
@@ -402,7 +416,7 @@ function createApp(options) {
         }
         const total = payout + jackpotWin;
         const row = await store.settle(user.id, payout, total > bet ? 'win' : total < bet ? 'lose' : 'push');
-        return { reels, bet, payout: total, net: total - bet, kind: ev.kind, jackpot: ev.jackpot, pool: online.jackpotPool(), user: publicUser(row) };
+        return { machine: machine.id, reels, bet, payout: total, net: total - bet, kind: ev.kind, jackpot: ev.jackpot, pool: online.jackpotPool(), user: publicUser(row) };
       } finally {
         slotBusy.delete(user.id);
       }

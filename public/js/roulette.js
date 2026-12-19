@@ -232,7 +232,9 @@
       b.appendChild(badge);
       b.addEventListener('click', () => place(c.type, c.value));
       board.appendChild(b);
-      S.cells.set(c.type + ':' + c.value, { btn: b, badge });
+      const stacks = el('span', 'r-stacks');
+      b.appendChild(stacks);
+      S.cells.set(c.type + ':' + c.value, { btn: b, badge, stacks });
     });
   }
 
@@ -283,6 +285,57 @@
     });
   }
 
+  // Tutarı jetonlara böl (500'lük, 100'lük...). Örn 1500 -> [500, 500, 500]
+  function chipsFor(amount) {
+    const out = [];
+    let left = amount;
+    for (let i = CHIPS.length - 1; i >= 0; i--) {
+      while (left >= CHIPS[i]) {
+        out.push(CHIPS[i]);
+        left -= CHIPS[i];
+      }
+    }
+    return out;
+  }
+
+  function stackEl(p, mine) {
+    const st = el('span', 'r-stack' + (mine ? ' mine' : ''));
+    st.title = p.name + ': ' + p.amount + ' jeton';
+    const list = chipsFor(p.amount);
+    const MAXV = 5;
+    // En değerli jetonlar görünsün; çok fazlaysa üstteki yeterli
+    const shown = list.length > MAXV ? list.slice(0, MAXV) : list;
+    shown.forEach((val, i) => {
+      const c = el('i', 'mchip m' + val);
+      c.style.bottom = i * 4 + 'px';
+      st.appendChild(c);
+    });
+    const lab = el('b', 'r-stack-n', fmt(p.amount));
+    st.appendChild(lab);
+    return st;
+  }
+
+  function renderStacks(v) {
+    const by = new Map();
+    (v.spots || []).forEach((sp) => by.set(sp.type + ':' + sp.value, sp.by));
+    S.cells.forEach((c, key) => {
+      c.stacks.replaceChildren();
+      const list = by.get(key);
+      if (!list) return;
+      // Aynı oyuncunun toplamı tek yığın; benimki en önde
+      const sorted = list.slice().sort((a, b) => (b.name === v.me ? 1 : 0) - (a.name === v.me ? 1 : 0) || b.amount - a.amount);
+      const shown = sorted.slice(0, 3);
+      shown.forEach((p, i) => {
+        const st = stackEl(p, p.name === v.me);
+        st.style.setProperty('--i', i);
+        st.style.setProperty('--n', shown.length);
+        c.stacks.appendChild(st);
+      });
+      if (sorted.length > 3) c.stacks.appendChild(el('b', 'r-stack-more', '+' + (sorted.length - 3)));
+      c.stacks.title = sorted.map((p) => p.name + ': ' + p.amount).join('\n');
+    });
+  }
+
   function renderBoard(v) {
     const mine = new Map();
     v.you.bets.forEach((b) => mine.set(b.type + ':' + b.value, b));
@@ -290,13 +343,13 @@
     S.cells.forEach((c, key) => {
       const bet = mine.get(key);
       c.btn.disabled = !v.you.canBet;
-      c.badge.classList.toggle('hidden', !bet);
-      c.badge.textContent = bet ? fmt(bet.amount) : '';
+      c.badge.classList.add('hidden'); // tutar artık jeton yığınında yazıyor
       c.btn.classList.toggle('mine', !!bet);
       c.btn.classList.toggle('won', !!bet && bet.win === true);
       c.btn.classList.toggle('lost', !!bet && bet.win === false);
       c.btn.classList.toggle('hit', result !== null && key === 'straight:' + result);
     });
+    renderStacks(v);
   }
 
   function renderHistory(v) {
@@ -319,7 +372,7 @@
       const nm = el('span', 'r-pname', p.name + (p.connected ? '' : ' (bağlantı yok)'));
       if (p.admin) nm.appendChild(el('span', 'admin-tag', 'ADMIN'));
       li.appendChild(nm);
-      if (ctx.isAdmin && ctx.isAdmin() && !p.you && !p.admin) li.appendChild(ctx.kickButton(p.name));
+      if (ctx.isAdmin && ctx.isAdmin() && !p.you && !p.admin) { li.appendChild(ctx.muteButton(p.name)); li.appendChild(ctx.kickButton(p.name)); }
       let right = p.total > 0 ? p.total + ' jeton' : '—';
       let cls = 'r-ptotal';
       if (p.net != null && p.total > 0) {

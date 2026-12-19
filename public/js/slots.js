@@ -48,13 +48,42 @@
   }
 
   const $ = (id) => document.getElementById(id);
-  const S = { ctx: null, bet: 10, spinning: false, info: null, current: ['seven', 'bell', 'cherry'], user: null };
+  const DEMO = ['seven', 'bell', 'cherry', 'bar', 'grape', 'lemon', 'orange'];
+  const S = { ctx: null, bet: 10, spinning: false, info: null, machine: null, current: [], user: null, auto: 0, autoNet: 0, autoStop: false };
 
   function cell(name) {
     const d = document.createElement('div');
     d.className = 'slot-cell';
     d.appendChild(symbolSvg(name, 72));
     return d;
+  }
+
+  function sizeReels(n) {
+    const box = document.querySelector('.slot-machine');
+    const room = Math.min(window.innerWidth, 980) - 32 - 28 - (n - 1) * 8;
+    let cell = Math.floor((room - 72) / n);
+    const hide = n >= 5 && cell < 56;
+    if (hide) cell = Math.floor(room / n);
+    box.classList.toggle('no-lever', hide);
+    cell = Math.max(34, Math.min(112, cell));
+    document.querySelector('.slot-window').style.setProperty('--cell', cell + 'px');
+  }
+
+  function buildReels(m) {
+    sizeReels(m.reels);
+    const box = $('slot-reels');
+    box.replaceChildren();
+    for (let i = 0; i < m.reels; i++) {
+      const r = document.createElement('div');
+      r.className = 'slot-reel';
+      const st = document.createElement('div');
+      st.className = 'slot-strip';
+      st.id = 'slot-strip-' + i;
+      r.appendChild(st);
+      box.appendChild(r);
+    }
+    S.current = Array.from({ length: m.reels }, (_, i) => DEMO[i % DEMO.length]);
+    S.current.forEach((n, i) => resetStrip(i, n));
   }
 
   function resetStrip(i, name) {
@@ -68,7 +97,7 @@
     const row = $('slot-bets');
     row.replaceChildren();
     const chips = S.ctx.getUser().chips;
-    ((S.info && S.info.bets) || [10, 25, 50, 100]).forEach((v) => {
+    (S.machine ? S.machine.bets : [10, 25, 50, 100]).forEach((v) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'chip c' + v + (v === S.bet ? ' selected' : '');
@@ -81,13 +110,16 @@
       });
       row.appendChild(b);
     });
-    const jb = (S.info && S.info.jackpotBet) || 100;
-    $('slot-hint').textContent = S.bet === jb ? 'Jackpot için doğru bahis. 7-7-7 gelirse havuzun hepsi senin!' : 'Jackpot için ' + jb + ' jetonla oyna.';
+    const jb = S.machine ? S.machine.jackpotBet : 100;
+    const seq = S.machine && S.machine.reels > 3 ? 'soldan 4 ya da daha fazla 7' : '7-7-7';
+    $('slot-hint').textContent = S.bet === jb ? 'Jackpot için doğru bahis. ' + seq + ' gelirse havuzun hepsi senin!' : 'Jackpot için ' + jb + ' jetonla oyna.';
+    $('slot-rule').textContent = jb + ' jetonla ' + seq + ' gelirse havuzun hepsi senin';
+    renderAuto();
     $('slot-spin').disabled = S.spinning || S.ctx.getUser().chips < S.bet;
     $('slot-lever').disabled = $('slot-spin').disabled;
     // Seçili bahis jetonu artık yetmiyorsa küçüğüne geç
     if (!S.spinning && S.ctx.getUser().chips < S.bet) {
-      const ok = ((S.info && S.info.bets) || []).filter((v) => v <= S.ctx.getUser().chips);
+      const ok = (S.machine ? S.machine.bets : []).filter((v) => v <= S.ctx.getUser().chips);
       if (ok.length) {
         S.bet = ok[ok.length - 1];
         renderBets();
@@ -98,8 +130,8 @@
   function renderPaytable() {
     const box = $('slot-paytable');
     box.replaceChildren();
-    if (!S.info) return;
-    S.info.rows.forEach((r) => {
+    if (!S.machine) return;
+    S.machine.rows.forEach((r) => {
       const li = document.createElement('li');
       const syms = document.createElement('span');
       syms.className = 'pt-syms';
@@ -153,7 +185,8 @@
     });
   }
 
-  async function spin() {
+  async function spin(fast) {
+    fast = fast === true;
     if (S.spinning) return;
     const ctx = S.ctx;
     if (ctx.getUser().chips < S.bet) return;
@@ -165,17 +198,21 @@
     ctx.sound && ctx.sound('chip');
     let res;
     try {
-      res = await ctx.Api.slotSpin(S.bet);
+      res = await ctx.Api.slotSpin(S.machine.id, S.bet);
     } catch (e) {
       S.spinning = false;
+      S.auto = 0;
       ctx.toast(e.message);
       setMessage('');
       renderBets();
       return;
     }
-    await Promise.all(res.reels.map((n, i) => animateReel(i, n, 1500 + i * 650)));
+    const base = fast ? 450 : 1500;
+    const step = fast ? 110 : Math.max(250, Math.round(1950 / S.machine.reels));
+    await Promise.all(res.reels.map((n, i) => animateReel(i, n, base + i * step)));
     S.current = res.reels.slice();
     S.spinning = false;
+    S.autoNet += res.net;
     S.user = res.user;
     ctx.onUser(res.user);
     $('slot-pool').textContent = res.pool.toLocaleString('tr-TR');
@@ -195,27 +232,139 @@
       ctx.sound && ctx.sound('lose');
     }
     renderBets();
+    // Otomatik çevirme: jackpot, jeton bitmesi ya da durdurma ile biter
+    if (S.auto > 0) {
+      S.auto--;
+      const stop = res.jackpot || S.autoStop || S.ctx.getUser().chips < S.bet || !$('view-slots') || $('view-slots').classList.contains('hidden');
+      if (stop || S.auto === 0) {
+        finishAuto(res.jackpot ? 'Jackpot! Otomatik çevirme durdu.' : null);
+      } else {
+        setMessage('Otomatik: ' + S.auto + ' çevirme kaldı · toplam ' + (S.autoNet > 0 ? '+' : '') + S.autoNet.toLocaleString('tr-TR') + ' jeton', S.autoNet >= 0 ? 'win' : 'lose');
+        setTimeout(() => spin(true), 350);
+      }
+    }
   }
 
-  async function open() {
-    S.current.forEach((n, i) => resetStrip(i, n));
-    setMessage('Bahsini seç, kolu çek.');
+  function finishAuto(extra) {
+    if (S.autoNet !== 0 || extra) {
+      setMessage((extra ? extra + ' ' : 'Otomatik bitti. ') + 'Toplam ' + (S.autoNet > 0 ? '+' : '') + S.autoNet.toLocaleString('tr-TR') + ' jeton', S.autoNet >= 0 ? 'win' : 'lose');
+    }
+    S.auto = 0;
+    S.autoStop = false;
+    renderAuto();
+  }
+
+  function startAuto(n) {
+    if (S.spinning || S.auto > 0) return;
+    if (S.ctx.getUser().chips < S.bet) return;
+    S.auto = n;
+    S.autoNet = 0;
+    S.autoStop = false;
+    renderAuto();
+    spin(true);
+  }
+
+  function stopAuto() {
+    S.autoStop = true;
+    if (!S.spinning) {
+      S.auto = 0;
+      S.autoStop = false;
+    }
+    renderAuto();
+  }
+
+  function renderAuto() {
+    const box = $('slot-auto-btns');
+    if (!box) return;
+    box.replaceChildren();
+    [10, 25, 50, 100].forEach((n) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn small ghost';
+      b.textContent = '×' + n;
+      b.disabled = S.spinning || S.auto > 0 || S.ctx.getUser().chips < S.bet * Math.min(n, 2);
+      b.title = n + ' kez otomatik çevir';
+      b.addEventListener('click', () => startAuto(n));
+      box.appendChild(b);
+    });
+    $('slot-auto-stop').classList.toggle('hidden', S.auto === 0);
+  }
+
+  // Jackpot salonu: makine kartları
+  function renderLobby() {
+    const box = $('jp-machines');
+    box.replaceChildren();
+    if (!S.info) return;
+    S.info.machines.forEach((m) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'jp-machine';
+      const h = document.createElement('h3');
+      h.textContent = m.name + ' · ' + m.reels + ' makara';
+      card.appendChild(h);
+      const reels = document.createElement('div');
+      reels.className = 'jp-reels';
+      for (let i = 0; i < m.reels; i++) reels.appendChild(document.createElement('i'));
+      card.appendChild(reels);
+      const meta = document.createElement('div');
+      meta.className = 'jp-meta';
+      const lo = m.bets[0].toLocaleString('tr-TR');
+      const hi = m.bets[m.bets.length - 1].toLocaleString('tr-TR');
+      meta.innerHTML = 'Bahis <b>' + lo + ' – ' + hi + '</b> jeton<br>Jackpot: ' + hi + ' jetonla ' + (m.reels > 3 ? 'soldan 4+ adet 7' : '7-7-7');
+      card.appendChild(meta);
+      const go = document.createElement('span');
+      go.className = 'btn small';
+      go.textContent = 'Oyna';
+      card.appendChild(go);
+      card.addEventListener('click', () => openMachine(m.id));
+      box.appendChild(card);
+    });
+  }
+
+  function setPool(n) {
+    const t = n.toLocaleString('tr-TR');
+    document.querySelectorAll('.jp-pool').forEach((el) => (el.textContent = t));
+  }
+
+  async function loadInfo() {
     try {
       S.info = await S.ctx.Api.slotsInfo();
-      $('slot-pool').textContent = S.info.pool.toLocaleString('tr-TR');
-      document.querySelectorAll('.jp-pool').forEach((n) => (n.textContent = S.info.pool.toLocaleString('tr-TR')));
-      renderPaytable();
+      setPool(S.info.pool);
     } catch (e) {
       S.ctx.toast(e.message);
     }
+  }
+
+  async function openLobby() {
+    S.auto = 0;
+    await loadInfo();
+    renderLobby();
+  }
+
+  function openMachine(id) {
+    const m = S.info && S.info.machines.find((x) => x.id === id);
+    if (!m) return;
+    S.machine = m;
+    S.auto = 0;
+    S.autoStop = false;
+    S.bet = m.bets[0];
+    $('slot-title').textContent = m.name + ' · ' + m.reels + ' makara';
+    buildReels(m);
+    renderPaytable();
+    setMessage('Bahsini seç, kolu çek.');
+    S.ctx.showMachine();
     renderBets();
   }
 
   function init(ctx) {
     S.ctx = ctx;
-    $('slot-spin').addEventListener('click', spin);
-    $('slot-lever').addEventListener('click', spin);
+    $('slot-spin').addEventListener('click', () => spin(false));
+    $('slot-lever').addEventListener('click', () => spin(false));
+    $('slot-auto-stop').addEventListener('click', stopAuto);
+    window.addEventListener('resize', () => {
+      if (S.machine && !$('view-slots').classList.contains('hidden')) sizeReels(S.machine.reels);
+    });
   }
 
-  window.SlotsUI = { init, open, refresh: renderBets, SYMBOLS: ORDER, symbolSvg };
+  window.SlotsUI = { init, openLobby, openMachine, stopAuto, refresh: renderBets, SYMBOLS: ORDER, symbolSvg };
 })();

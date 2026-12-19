@@ -118,7 +118,7 @@
       // dönen çark
       plane(8, s, cx, cy);
       c.save();
-      c.rotate(deg(st.rot));
+      c.rotate(-deg(st.rot));
       const rO = 121, rI = 80;
       for (let i = 0; i < N; i++) {
         const n = ORDER[i];
@@ -167,7 +167,7 @@
       sideWall(11, 36, 14, s, cx, cy, [[0, '#6b5217'], [0.45, '#f6e29a'], [1, '#6b5217']]);
       plane(36, s, cx, cy);
       disc(11, grad(0, 11, [[0, '#fff3c4'], [0.6, '#d8b04a'], [1, '#8a6a22']]));
-      c.save(); c.rotate(deg(st.rot));
+      c.save(); c.rotate(-deg(st.rot));
       c.lineCap = 'round';
       c.strokeStyle = '#d8b04a'; c.lineWidth = 3.6;
       c.beginPath(); c.moveTo(-30, 0); c.lineTo(30, 0); c.moveTo(0, -30); c.lineTo(0, 30); c.stroke();

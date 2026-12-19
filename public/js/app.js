@@ -10,7 +10,7 @@
 
   const CHIP_VALUES = [10, 25, 50, 100, 500];
   const MIN_BET = 10;
-  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table', 'roulette', 'slots'];
+  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table', 'roulette', 'slots', 'jackpot'];
 
   // Animasyon: her kart arasında bu kadar ms beklenir
   const STEP_MS = 380;
@@ -711,8 +711,8 @@
   function addChatMessage(m, silent) {
     const log = $('chat-log');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    const row = el('div', 'chat-msg');
-    row.appendChild(el('strong', null, m.name + ': '));
+    const row = el('div', 'chat-msg' + (m.system ? ' system' : ''));
+    if (!m.system) row.appendChild(el('strong', null, m.name + ': '));
     row.appendChild(document.createTextNode(m.text));
     log.appendChild(row);
     if (!silent && !$('chat').classList.contains('open')) bumpUnread();
@@ -731,6 +731,22 @@
       try {
         await Api.adminKick(name);
         toast(name + ' masadan atıldı.');
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    return b;
+  }
+
+  // Admin: oyuncuyu sohbette 2 dk sustur
+  function muteButton(name) {
+    const b = el('button', 'btn small kick mute', 'Sustur');
+    b.type = 'button';
+    b.title = name + ' adlı oyuncuyu 2 dakika sohbette sustur';
+    b.addEventListener('click', async () => {
+      try {
+        await Api.adminMute(name);
+        toast(name + ' 2 dakika susturuldu.');
       } catch (e) {
         toast(e.message);
       }
@@ -799,7 +815,7 @@
         const nameEl = el('div', 'seat-name', s.name + (s.you ? ' (sen)' : '') + (s.connected ? '' : ' ⚠'));
         if (s.admin) nameEl.appendChild(el('span', 'admin-tag', 'ADMIN'));
         box.appendChild(nameEl);
-        if (state.user.admin && !s.you && !s.admin) box.appendChild(kickButton(s.name));
+        if (state.user.admin && !s.you && !s.admin) { box.appendChild(muteButton(s.name)); box.appendChild(kickButton(s.name)); }
         if (s.hands.length) {
           const col = el('div', 'hands-col');
           s.hands.forEach((h, hi) => {
@@ -1031,10 +1047,15 @@
     $('mode-online').addEventListener('click', () => showView('lobby'));
     $('mode-roulette').addEventListener('click', () => joinTable('r1'));
     $('mode-slots').addEventListener('click', () => {
-      showView('slots');
-      SlotsUI.open();
+      showView('jackpot');
+      SlotsUI.openLobby();
     });
-    $('slot-back').addEventListener('click', () => showView('home'));
+    $('slot-back').addEventListener('click', () => {
+      SlotsUI.stopAuto();
+      showView('jackpot');
+      SlotsUI.openLobby();
+    });
+    $('jplobby-back').addEventListener('click', () => showView('home'));
     SlotsUI.init({
       Api,
       toast,
@@ -1045,6 +1066,7 @@
         $('hdr-chips').textContent = u.chips;
       },
       jackpotWin: showJackpotWin,
+      showMachine: () => showView('slots'),
     });
     $('r-leave').addEventListener('click', leaveTable);
     $('r-chat-toggle').addEventListener('click', () => setChatOpen(!$('chat').classList.contains('open')));
@@ -1054,6 +1076,7 @@
       getUser: () => state.user,
       sound: (n) => BJSound.play(n),
       kickButton,
+      muteButton,
       isAdmin: () => !!(state.user && state.user.admin),
       deadlineAt: () => online.deadlineAt,
     });

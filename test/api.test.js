@@ -745,3 +745,38 @@ test('slot: masadayken oynanamaz; eşzamanlı çevirmelerde jeton tam olarak ba�
     assert.ok(ok >= 1);
     assert.strictEqual((await c.req('GET', '/api/me')).json.user.chips, 1000 - 10 * ok, 'her başarılı çevirme tam bir kez düştü');
   }));
+
+test('slot makineleri: 5 ve 7 makara kuralları, bahis listesi makineye göre, geri dönüş ~%92', () => {
+  const m5 = (r, b = 100) => SLOTS.evaluate(r, b, 'm5');
+  assert.strictEqual(m5(['lemon', 'lemon', 'lemon', 'bar', 'bar']).multiplier, 6);
+  assert.strictEqual(m5(['lemon', 'lemon', 'lemon', 'lemon', 'bar']).multiplier, 30);
+  assert.strictEqual(m5(['bar', 'lemon', 'lemon', 'lemon', 'lemon']).multiplier, 0, 'soldan başlamayan dizi ödemez');
+  assert.strictEqual(m5(['cherry', 'cherry', 'bar', 'bar', 'bar']).multiplier, 2);
+  assert.strictEqual(m5(['cherry', 'bar', 'bar', 'bar', 'bar']).multiplier, 1);
+  assert.strictEqual(m5(['seven', 'seven', 'seven', 'seven', 'bar'], 1000).jackpot, true);
+  assert.strictEqual(m5(['seven', 'seven', 'seven', 'seven', 'bar'], 500).jackpot, false);
+  assert.strictEqual(m5(['seven', 'seven', 'seven', 'bar', 'bar'], 1000).jackpot, false);
+  assert.strictEqual(SLOTS.spin(null, 'm7').length, 7);
+  assert.deepStrictEqual(SLOTS.MACHINES.m7.bets, [500, 1000, 2500, 5000]);
+  for (const id of ['m3', 'm5', 'm7']) {
+    const r = SLOTS.theoreticalRtp(id);
+    assert.ok(r > 0.88 && r < 0.95, id + ' RTP ' + r);
+    assert.strictEqual(SLOTS.MACHINES[id].strip.length, 20);
+  }
+});
+
+test('slot: 5 makaralı makine çevirir, makineye özgü bahis ister, bilinmeyen makine reddedilir', () =>
+  withSlotServer([3, 3, 3, 16, 16], // m5 şeridinde: indeks 3 = lemon, 16 = bar
+   async (base, store) => {
+    const c = client(base);
+    await register(c, 'Megacu');
+    const info = await c.req('GET', '/api/slots');
+    assert.strictEqual(info.json.machines.length, 3);
+    assert.strictEqual((await c.req('POST', '/api/slots/spin', { machine: 'm9', bet: 100 })).status, 400);
+    assert.strictEqual((await c.req('POST', '/api/slots/spin', { machine: 'm5', bet: 10 })).status, 400, 'm3 bahsi m5te geçersiz');
+    const r = await c.req('POST', '/api/slots/spin', { machine: 'm5', bet: 100 });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.json.reels.length, 5);
+    assert.strictEqual(r.json.payout, 600); // 3 limon = 6x
+    assert.strictEqual(r.json.user.chips, 1000 - 100 + 600);
+  }));

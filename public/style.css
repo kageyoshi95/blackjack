@@ -324,7 +324,12 @@ h1 { margin: 0 0 16px; font-size: 1.7rem; font-family: var(--serif); }
 .chip.c25 { background: #2f9e62; }
 .chip.c50 { background: #c0392b; }
 .chip.c100 { background: #333; }
+.chip.c250 { background: #d9822b; }
 .chip.c500 { background: #8e44ad; }
+.chip.c1000 { background: #1f8a8a; }
+.chip.c2500 { background: #b8892a; }
+.chip.c5000 { background: #7a1f2b; }
+.slot-machine.no-lever .slot-lever { display: none; }
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .footer-info { text-align: center; margin-top: 14px; }
 
@@ -548,6 +553,8 @@ body.is-admin .user-chip:first-of-type { border-color: var(--gold); }
 body.is-admin header { border-bottom-color: var(--gold); }
 .seat .kick { margin-top: 8px; padding: 3px 12px; font-size: 0.75rem; border-color: var(--red); color: var(--red); background: transparent; }
 .seat .kick:hover:not(:disabled) { background: rgba(239, 100, 97, 0.15); }
+.chat-msg.system { color: var(--muted, #9a9a9a); font-style: italic; }
+.seat .kick.mute, .r-players li .kick.mute { margin-right: 6px; border-color: var(--gold); color: var(--gold); }
 .r-players li .kick { padding: 2px 10px; font-size: 0.72rem; border-color: var(--red); color: var(--red); background: transparent; }
 
 /* Jackpot */
@@ -561,9 +568,10 @@ body.is-admin header { border-bottom-color: var(--gold); }
 /* Slot makinesi */
 .slot-machine { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 10px 0; }
 .slot-window { position: relative; display: flex; gap: 8px; padding: 12px; border: 2px solid var(--gold); border-radius: 18px; background: #0b0b0c; box-shadow: 0 0 0 6px #131314, 0 12px 40px rgba(0, 0, 0, 0.6); }
-.slot-reel { width: 112px; height: 112px; overflow: hidden; border-radius: 10px; background: #131314; border: 1px solid var(--line); }
+.slot-reels { display: flex; gap: 8px; }
+.slot-reel { width: var(--cell, 112px); height: var(--cell, 112px); overflow: hidden; border-radius: 10px; background: #131314; border: 1px solid var(--line); }
 .slot-strip { will-change: transform; }
-.slot-cell { width: 112px; height: 112px; display: flex; align-items: center; justify-content: center; }
+.slot-cell { width: var(--cell, 112px); height: var(--cell, 112px); display: flex; align-items: center; justify-content: center; }
 .slot-line { position: absolute; left: 4px; right: 4px; top: 50%; height: 0; border-top: 1px dashed rgba(229, 72, 61, 0.5); pointer-events: none; }
 .slot-lever { background: none; border: 0; cursor: pointer; padding: 0; width: 56px; height: 140px; flex-shrink: 0; }
 .slot-lever:disabled { cursor: default; opacity: 0.6; }
@@ -578,8 +586,37 @@ body.is-admin header { border-bottom-color: var(--gold); }
 .slot-paytable .pt-syms { display: inline-flex; gap: 2px; flex-shrink: 0; min-width: 84px; }
 .pt-any { width: 26px; text-align: center; color: var(--muted); }
 @media (max-width: 520px) {
-  .slot-reel, .slot-cell { width: 88px; height: 88px; }
-  .slot-cell svg { width: 58px; height: 58px; }
   .slot-lever { width: 40px; height: 110px; }
   .slot-machine { gap: 8px; }
 }
+
+/* Rulet: masadaki jeton yığınları (herkesin bahsi) */
+.r-stacks { position: absolute; inset: 0; pointer-events: none; display: flex; align-items: flex-end; justify-content: flex-end; padding: 0 10px 11px 0; }
+.r-cell .r-label { position: relative; z-index: 0; }
+.r-stack { position: relative; width: 22px; height: 28px; margin: 0 calc(-3px * var(--n, 1) + 2px); transform: translateX(calc((var(--i, 0) - (var(--n, 1) - 1) / 2) * 12px)); }
+.r-stack .mchip { position: absolute; left: 0; width: 22px; height: 11px; border-radius: 50%; border: 2px dashed rgba(255,255,255,.85); box-shadow: 0 2px 0 rgba(0,0,0,.55); }
+.r-stack .mchip.m10 { background: #4189c9; }
+.r-stack .mchip.m25 { background: #2fa36b; }
+.r-stack .mchip.m50 { background: #c0392b; }
+.r-stack .mchip.m100 { background: #3a3a3a; }
+.r-stack .mchip.m500 { background: #8e44ad; }
+.r-stack.mine .mchip { border-color: var(--gold, #e5483d); }
+.r-stack-n { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); font-size: 9px; line-height: 1; padding: 1px 3px; border-radius: 6px; background: rgba(0,0,0,.75); color: #fff; font-weight: 700; white-space: nowrap; }
+.r-stack-more { position: absolute; right: 2px; top: 1px; font-size: 9px; color: #fff; background: rgba(0,0,0,.7); border-radius: 6px; padding: 0 3px; }
+
+.slot-cell svg { width: calc(var(--cell, 112px) * 0.64); height: calc(var(--cell, 112px) * 0.64); }
+.slot-window { --cell: 112px; }
+.slot-auto { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.slot-auto-btns { display: flex; gap: 6px; }
+.slot-auto-btns .btn { padding: 4px 12px; font-size: 0.85rem; }
+/* Jackpot salonu */
+.jp-lobby-hint { margin: 6px 0 14px; }
+.jp-machines { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.jp-machine { text-align: left; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: #101011; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 8px; font: inherit; }
+.jp-machine:hover { border-color: var(--gold); }
+.jp-machine h3 { margin: 0; font-family: var(--serif); font-size: 1.3rem; }
+.jp-machine .jp-reels { display: flex; gap: 4px; }
+.jp-machine .jp-reels i { flex: 1; height: 26px; border: 1px solid var(--gold); border-radius: 5px; background: #131314; max-width: 34px; }
+.jp-machine .jp-meta { font-size: 0.85rem; color: #b9b9b9; }
+.jp-machine .jp-meta b { color: var(--gold); }
+.jp-machine .btn { align-self: flex-start; margin-top: 4px; }

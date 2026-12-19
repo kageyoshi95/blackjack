@@ -739,3 +739,31 @@ test('jackpot: birden fazla kazanan havuzu eşit böler, kalan ilk kazanana gide
   assert.strictEqual(await t.store.jackpotGet(1000), 1000);
   await t.finish();
 });
+
+test('admin sohbette susturur: yazamaz, masada kalır, 2 dk sonra/kaldırınca yazar; admin ve kendini susturamaz', async () => {
+  const t = await setup(['10', '10', '9', '7']);
+  await t.addUser('ali');
+  await t.addUser('boss');
+  await t.addUser('boss2');
+  await t.store.setAdmin(t.users.boss, true);
+  await t.store.setAdmin(t.users.boss2, true);
+  await t.join('ali');
+  await t.join('boss');
+  await t.join('boss2');
+  const ali = t.connect('ali');
+  assert.ok(await t.mgr.chat(t.users.ali, 'selam'));
+
+  const r = t.mgr.muteByName(t.users.boss, 'ALI', 120000, false);
+  assert.strictEqual(r.name, 'ali');
+  await assert.rejects(async () => t.mgr.chat(t.users.ali, 'tekrar'), /susturuldun/i);
+  assert.ok(t.mgr.get('t1').seats.some((s) => s && s.name === 'ali'), 'masada kalır');
+  assert.ok(ali.writes.some((w) => w.includes('susturuldu')), 'sistem mesajı yayınlandı');
+  assert.throws(() => t.mgr.muteByName(t.users.boss, 'boss', 1000, false), /Kendini/);
+  assert.throws(() => t.mgr.muteByName(t.users.boss, 'boss2', 1000, false), /admin/i);
+  assert.strictEqual(t.mgr.muteByName(t.users.boss, 'yok', 1000, false), null);
+
+  t.mgr.muteByName(t.users.boss, 'ali', 0, true);
+  await new Promise((r) => setTimeout(r, 900));
+  assert.ok(await t.mgr.chat(t.users.ali, 'geri geldim'));
+  await t.finish();
+});

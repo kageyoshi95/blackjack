@@ -319,6 +319,21 @@ class RouletteTable extends Table {
 
   // ---------- Görünüm ----------
 
+  // Masadaki herkesin bahisleri (alan -> oyuncu başına tutar). Herkese açık.
+  spotsView() {
+    const map = new Map();
+    for (const s of this.seats) {
+      if (!s) continue;
+      for (const b of s.bets) {
+        const key = keyOf(b.type, b.value);
+        let e = map.get(key);
+        if (!e) map.set(key, (e = { type: b.type, value: b.value, by: [] }));
+        e.by.push({ name: s.name, amount: b.amount });
+      }
+    }
+    return [...map.values()];
+  }
+
   view(userId) {
     const now = Date.now();
     const me = this.seatOf(userId);
@@ -334,6 +349,8 @@ class RouletteTable extends Table {
       spinMs: this.t.spinMs,
       result: showResult ? this.result : null,
       history: this.history.slice(),
+      spots: this.spotsView(),
+      me: me ? me.name : null,
       players: this.seats
         .filter(Boolean)
         .map((s) => ({

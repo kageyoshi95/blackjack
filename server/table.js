@@ -311,6 +311,20 @@ class Table {
     return msg;
   }
 
+  // Sistem mesajı (ör. susturma bildirimi): masadaki herkese gider
+  systemChat(text) {
+    const msg = { id: ++this.chatSeq, name: 'Sistem', system: true, text, at: Date.now() };
+    this.chat.push(msg);
+    if (this.chat.length > CHAT_KEEP) this.chat.shift();
+    for (const c of [...this.clients]) {
+      try {
+        c.res.write('event: chat\ndata: ' + JSON.stringify(msg) + '\n\n');
+      } catch (e) {
+        this.clients.delete(c);
+      }
+    }
+  }
+
   dropClient(client) {
     this.clients.delete(client);
     try {
@@ -777,6 +791,7 @@ function createOnlineManager(options) {
   const jackpot = options.jackpot || createJackpot(store);
   const tables = new Map();
   const userTable = new Map(); // kullanıcı id -> masa
+  const muted = new Map(); // userId -> sohbet yasağı bitişi
   const kicked = new Map(); // userId -> yeniden girebileceği zaman (admin attıysa)
 
   for (let i = 1; i <= tableCount; i++) {
@@ -858,11 +873,37 @@ function createOnlineManager(options) {
       }
       return null;
     },
+    // Admin: oyuncuyu sohbette susturur (masada kalır). off=true susturmayı kaldırır.
+    muteByName(adminId, name, ms, off) {
+      const want = String(name || '').toLowerCase();
+      for (const t of tables.values()) {
+        const seat = t.seats.find((s) => s && s.name.toLowerCase() === want);
+        if (!seat) continue;
+        if (seat.userId === adminId) throw new GameError('Kendini susturamazsın.');
+        if (seat.admin) throw new GameError('Bir admini susturamazsın.');
+        if (off) {
+          muted.delete(seat.userId);
+          t.systemChat(seat.name + ' adlı oyuncunun susturması kaldırıldı.');
+        } else {
+          muted.set(seat.userId, Date.now() + ms);
+          t.systemChat(seat.name + ' sohbette ' + Math.round(ms / 60000) + ' dakika susturuldu.');
+        }
+        return { name: seat.name, table: t.id };
+      }
+      return null;
+    },
     bet: (userId, amount) => tableFor(userId).bet(userId, amount),
     act: (userId, kind) => tableFor(userId).act(userId, kind),
     insure: (userId, take) => tableFor(userId).insure(userId, take),
     command: (userId, body) => tableFor(userId).command(userId, body),
-    chat: (userId, text) => tableFor(userId).sendChat(userId, text),
+    chat: (userId, text) => {
+      const until = muted.get(userId);
+      if (until && until > Date.now()) {
+        throw new GameError('Sohbette susturuldun. ' + Math.ceil((until - Date.now()) / 1000) + ' sn sonra yazabilirsin.');
+      }
+      muted.delete(userId);
+      return tableFor(userId).sendChat(userId, text);
+    },
     subscribe: (userId, res) => tableFor(userId).subscribe(userId, res),
     view: (userId) => tableFor(userId).view(userId),
     shutdown() {
