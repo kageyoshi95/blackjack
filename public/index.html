@@ -82,12 +82,6 @@
           <span class="mode-desc">Herkes aynı çarkı izler. Jetonunu katla, sonra blackjack'e dön.</span>
           <span class="badge">Yeni</span>
         </button>
-        <button class="mode-card" id="mode-pool" type="button">
-          <span class="mode-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11"/><circle cx="16" cy="16" r="5"/><path d="M16 11v10M11.5 14.5h9"/></svg></span>
-          <span class="mode-name">Bilardo</span>
-          <span class="mode-desc">Bire bir düello. İki oyuncu eşit bahis koyar, kazanan ikisini de alır.</span>
-          <span class="badge">Yeni</span>
-        </button>
       </div>
     </section>
 
@@ -302,38 +296,6 @@
     </section>
 
     <!-- Oyun masası -->
-    <section id="view-pool" class="view hidden">
-      <div class="table-head">
-        <strong>Bilardo düellosu</strong>
-        <div class="table-head-btns"><button class="btn small ghost" id="pool-back" type="button">← Ana sayfa</button></div>
-      </div>
-      <p class="muted tiny">8 top. Bahsini seç, meydan oku ya da açık bir meydan okumaya katıl. Kazanan iki tarafın bahsini de alır.</p>
-      <h2 class="pool-h">Meydan oku</h2>
-      <div id="pool-stakes" class="pool-stakes"></div>
-      <h2 class="pool-h">Açık meydan okumalar</h2>
-      <div id="pool-list" class="pool-list"></div>
-      <div id="pool-wait" class="pool-wait hidden"><span id="pool-wait-text"></span><button class="btn small ghost" id="pool-cancel" type="button">İptal et</button></div>
-    </section>
-
-    <section id="view-poolgame" class="view hidden">
-      <div class="table-head">
-        <strong id="pg-title">Bilardo</strong>
-        <div class="table-head-btns"><button class="btn small ghost" id="pg-leave" type="button">Maçtan çekil</button></div>
-      </div>
-      <div class="pg-players">
-        <div class="pg-p" id="pg-p0"></div>
-        <div class="pg-pot" id="pg-pot"></div>
-        <div class="pg-p" id="pg-p1"></div>
-      </div>
-      <div class="pg-wrap"><canvas id="pg-canvas" width="1080" height="580"></canvas></div>
-      <div class="pg-msg" id="pg-msg"></div>
-      <div class="pg-controls" id="pg-controls">
-        <label class="pg-power">Güç <input type="range" id="pg-power" min="5" max="100" value="55"><span id="pg-power-v">55</span></label>
-        <button class="btn" id="pg-shoot" type="button">VUR</button>
-      </div>
-      <div class="pg-over hidden" id="pg-over"><div id="pg-over-text"></div><button class="btn" id="pg-over-btn" type="button">Lobiye dön</button></div>
-    </section>
-
     <section id="view-game" class="view hidden">
       <div class="table">
         <div class="zone">
@@ -381,7 +343,6 @@
   <script src="js/wheel3d.js"></script>
   <script src="js/roulette.js"></script>
   <script src="js/slots.js"></script>
-  <script src="js/pool.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

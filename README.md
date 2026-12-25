@@ -108,8 +108,3 @@ Testler Postgres üzerinde de çalışır: `BJ_TEST_DB=pg node --test`
 ## Geliştirme notu
 
 Bu proje, yapay zeka asistanı Claude (Anthropic) ile birlikte geliştirilmiştir.
-
-## Bilardo düellosu
-
-8 top bilardo, bire bir. Bir oyuncu bahis seçip meydan okur (varsayılan 5.000 / 10.000 / 25.000 / 50.000 jeton, `POOL_STAKES=5000,10000` ortam değişkeniyle değişir), başka biri katılınca iki bahis da emanete alınır. Kazanan toplamı (2x) alır, komisyon yoktur.
-Vuruşu sunucu simüle eder (`server/billiards.js`), tarayıcılar kaydı oynatır. Kurallar: açık masada ilk giren top grubu belirler, faulde rakip beyaz topu istediği yere koyar, 8'i erken sokan kaybeder. Tur süresi 40 sn (3 kez kaçıran yenilir), bağlantısı 60 sn kopan yenilir. Efekt (spin) ve cep söyleme yoktur.

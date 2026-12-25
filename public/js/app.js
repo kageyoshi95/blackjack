@@ -10,7 +10,7 @@
 
   const CHIP_VALUES = [10, 25, 50, 100, 500];
   const MIN_BET = 10;
-  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table', 'roulette', 'slots', 'jackpot', 'pool', 'poolgame'];
+  const VIEWS = ['loading', 'login', 'home', 'stats', 'board', 'theme', 'game', 'lobby', 'table', 'roulette', 'slots', 'jackpot'];
 
   // Animasyon: her kart arasında bu kadar ms beklenir
   const STEP_MS = 380;
@@ -961,8 +961,6 @@
     applyTheme(getTheme());
     if (state.tableId) {
       openTable(); // sayfa yenilendiyse masaya geri dön
-    } else if (state.poolMatch) {
-      PoolUI.resume(state.poolMatch);
     } else if (roundInProgress()) {
       resumeRound(state.round);
       showView('game');
@@ -1047,25 +1045,6 @@
     });
 
     $('mode-online').addEventListener('click', () => showView('lobby'));
-    $('mode-pool').addEventListener('click', () => {
-      showView('pool');
-      PoolUI.openLobby();
-    });
-    $('pool-back').addEventListener('click', () => {
-      PoolUI.closeLobby();
-      showView('home');
-    });
-    PoolUI.init({
-      Api,
-      toast,
-      sound: (n, d) => BJSound.play(n, d),
-      onUser: (u) => {
-        if (!u) return;
-        state.user = u;
-        $('hdr-chips').textContent = u.chips;
-      },
-      show: (v) => showView(v),
-    });
     $('mode-roulette').addEventListener('click', () => joinTable('r1'));
     $('mode-slots').addEventListener('click', () => {
       showView('jackpot');
@@ -1197,12 +1176,6 @@
         state.user = res.user;
         state.round = res.round || null;
         state.tableId = res.tableId || null;
-        try {
-          const pm = await Api.poolMe();
-          state.poolMatch = pm && pm.match ? pm.match : null;
-        } catch (e) {
-          state.poolMatch = null;
-        }
         enterAfterAuth();
       } else {
         showView('login');
