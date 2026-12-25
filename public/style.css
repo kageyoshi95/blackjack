@@ -620,3 +620,24 @@ body.is-admin header { border-bottom-color: var(--gold); }
 .jp-machine .jp-meta { font-size: 0.85rem; color: #b9b9b9; }
 .jp-machine .jp-meta b { color: var(--gold); }
 .jp-machine .btn { align-self: flex-start; margin-top: 4px; }
+
+/* Bilardo */
+.pool-h { font-size: 15px; margin: 18px 0 8px; color: var(--muted); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.pool-stakes { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.pool-list { display: grid; gap: 8px; }
+.pool-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.pool-wait { margin-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--panel); border: 1px dashed var(--gold); border-radius: 12px; padding: 12px 14px; }
+.pg-players { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; margin-bottom: 8px; }
+.pg-p { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; min-width: 0; }
+.pg-p:last-child { text-align: right; }
+.pg-p.turn { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+.pg-pot { font-weight: 700; color: var(--gold); text-align: center; font-size: 14px; }
+.pg-wrap { width: 100%; max-width: 980px; margin: 0 auto; }
+#pg-canvas { width: 100%; height: auto; display: block; touch-action: none; border-radius: 18px; cursor: crosshair; }
+.pg-msg { text-align: center; margin: 10px 0 6px; min-height: 22px; font-size: 14px; color: var(--muted); }
+.pg-msg.mine { color: var(--text); }
+.pg-controls { display: flex; justify-content: center; align-items: center; gap: 16px; flex-wrap: wrap; }
+.pg-power { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.pg-power input { width: min(46vw, 260px); }
+.pg-over { margin: 14px auto 0; max-width: 520px; text-align: center; background: var(--panel); border: 1px solid var(--red); border-radius: 14px; padding: 16px; display: grid; gap: 12px; }
+.pg-over.won { border-color: var(--green); }

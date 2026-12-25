@@ -14,6 +14,7 @@ const auth = require('./auth');
 const slots = require('./slots');
 const { createGameManager, publicRound, GameError, MIN_BET, BJ } = require('./botgame');
 const { createOnlineManager } = require('./table');
+const { createPoolManager } = require('./pool');
 
 const START_CHIPS = 1000;
 const REFILL_CHIPS = 500;
@@ -89,7 +90,18 @@ function createApp(options) {
     // Masa her güncellendiğinde oyuncuya güncel jeton/istatistik de gönderilir
     payload: (userId, tableView, userRow) => ({ user: userRow ? publicUser(userRow) : null, table: tableView }),
   });
+  const pool = createPoolManager(store, {
+    stakes: opts.poolStakes || (process.env.POOL_STAKES ? process.env.POOL_STAKES.split(',').map(Number).filter((n) => n > 0) : undefined),
+    timing: opts.poolTiming,
+    rng: opts.poolRng,
+  });
   const slotBusy = new Set(); // aynı anda iki slot çevirmesi olmasın
+  const busyElsewhere = (userId) => {
+    if (online.tableOf(userId)) return 'Online masadayken bilardo oynayamazsın. Önce masadan ayrıl.';
+    if (games.activeRound(userId)) return 'Devam eden bir bot turu var.';
+    if (slotBusy.has(userId)) return 'Slot çevirmesi bitmedi.';
+    return null;
+  };
   const fails = new Map(); // kullanıcı adı -> { count, until }
 
   // ---------- Yardımcılar ----------
@@ -274,6 +286,7 @@ function createApp(options) {
     'POST /api/bot/deal': async (ctx) => {
       const user = await requireUser(ctx);
       if (online.tableOf(user.id)) throw new GameError('Online masadayken botla oynayamazsın. Önce masadan ayrıl.');
+      if (pool.inMatch(user.id)) throw new GameError('Bilardo maçındayken botla oynayamazsın.');
       const round = games.deal(user.id, user.chips, ctx.body.bet);
       await settleIfNeeded(user, round);
       return state(user.id, round);
@@ -289,6 +302,7 @@ function createApp(options) {
     'POST /api/daily': async (ctx) => {
       const user = await requireUser(ctx);
       if (online.tableOf(user.id)) throw new GameError('Masadayken günlük jeton alınamaz. Önce masadan ayrıl.');
+      if (pool.inMatch(user.id)) throw new GameError('Bilardo maçındayken günlük jeton alınamaz.');
       if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
       const row = await store.claimDaily(user.id, dayKey(), DAILY_CHIPS);
       if (!row) throw new GameError('Bugünkü jetonunu zaten aldın. Yarın tekrar gel!');
@@ -321,6 +335,7 @@ function createApp(options) {
       const id = ctx.body.table;
       if (typeof id !== 'string' || !/^[tr][0-9]{1,3}$/.test(id)) throw new HttpError(400, 'Geçersiz masa.');
       if (games.activeRound(user.id)) throw new GameError('Devam eden bot turunu bitir, sonra masaya katıl.');
+      if (pool.inMatch(user.id)) throw new GameError('Bilardo maçındayken masaya katılamazsın.');
       await online.join(user, id);
       return { tableId: online.tableOf(user.id) };
     },
@@ -345,6 +360,45 @@ function createApp(options) {
       const r = online.muteByName(user.id, name, MUTE_MS, ctx.body.off === true);
       if (!r) throw new HttpError(404, 'Bu kullanıcı şu an bir masada değil.');
       return { ok: true, name: r.name };
+    },
+
+    // ---- Bilardo düellosu ----
+    'GET /api/pool': async (ctx) => {
+      const user = await requireUser(ctx);
+      return Object.assign(pool.list(user.id), { user: publicUser(user) });
+    },
+    'POST /api/pool/create': async (ctx) => {
+      const user = await requireUser(ctx);
+      const stake = ctx.body.stake;
+      if (!Number.isInteger(stake)) throw new HttpError(400, 'Geçersiz bahis.');
+      const busy = busyElsewhere(user.id);
+      if (busy) throw new GameError(busy);
+      const r = await pool.create(user, stake);
+      return { id: r.id, user: publicUser(await store.findUserById(user.id)) };
+    },
+    'POST /api/pool/join': async (ctx) => {
+      const user = await requireUser(ctx);
+      if (typeof ctx.body.id !== 'string' || !/^p[0-9]{1,9}$/.test(ctx.body.id)) throw new HttpError(400, 'Geçersiz meydan okuma.');
+      const busy = busyElsewhere(user.id);
+      if (busy) throw new GameError(busy);
+      const r = await pool.join(user, ctx.body.id);
+      return { id: r.id, user: publicUser(await store.findUserById(user.id)) };
+    },
+    'POST /api/pool/leave': async (ctx) => {
+      const user = await requireUser(ctx);
+      await pool.leave(user.id);
+      return { ok: true, user: publicUser(await store.findUserById(user.id)) };
+    },
+    'POST /api/pool/shoot': async (ctx) => {
+      const user = await requireUser(ctx);
+      const b = ctx.body;
+      const cue = b.cue && typeof b.cue === 'object' ? { x: Number(b.cue.x), y: Number(b.cue.y) } : null;
+      await pool.shoot(user.id, { angle: Number(b.angle), power: Number(b.power), cue });
+      return { ok: true };
+    },
+    'GET /api/pool/me': async (ctx) => {
+      const user = await requireUser(ctx);
+      return { match: pool.view(user.id), user: publicUser(await store.findUserById(user.id)) };
     },
 
     'POST /api/online/leave': async (ctx) => {
@@ -398,6 +452,7 @@ function createApp(options) {
       if (!machine.bets.includes(bet)) throw new GameError('Geçersiz bahis.');
       // Masadayken emanet karışmasın; bot turu da bitmeli
       if (online.tableOf(user.id)) throw new GameError('Masadayken slot oynanamaz. Önce masadan ayrıl.');
+      if (pool.inMatch(user.id)) throw new GameError('Bilardo maçındayken slot oynanamaz.');
       if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
       if (slotBusy.has(user.id)) throw new GameError('Önceki çevirme bitmedi.');
       slotBusy.add(user.id);
@@ -429,6 +484,7 @@ function createApp(options) {
   async function refillRoute(ctx) {
     const user = await requireUser(ctx);
     if (online.tableOf(user.id)) throw new GameError('Masadayken çek alınamaz. Önce masadan ayrıl.');
+    if (pool.inMatch(user.id)) throw new GameError('Bilardo maçındayken çek alınamaz.');
     if (games.activeRound(user.id)) throw new GameError('Devam eden bir tur var.');
     // Tek komutla: bakiye hâlâ eşiğin altındaysa eklenir, iki istek aynı anda gelse bile bir kez
     const row = await store.claimRefill(user.id, MIN_BET, REFILL_CHIPS);
@@ -504,6 +560,20 @@ function createApp(options) {
     online.subscribe(user.id, res);
   }
 
+  async function handlePoolStream(req, res) {
+    if (req.method !== 'GET') throw new HttpError(405, 'İzin verilmeyen yöntem.');
+    const user = await requireUser({ req });
+    if (!pool.inMatch(user.id)) throw new HttpError(409, 'Bir bilardo maçında değilsin.');
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write('retry: 2000\n\n');
+    pool.subscribe(user.id, res);
+  }
+
   // ---------- Sunucu ----------
 
   const server = http.createServer((req, res) => {
@@ -518,6 +588,7 @@ function createApp(options) {
       return;
     }
     if (pathname === '/api/online/stream') work = handleStream(req, res);
+    else if (pathname === '/api/pool/stream') work = handlePoolStream(req, res);
     else if (pathname.startsWith('/api/')) work = handleApi(req, res, pathname);
     else work = Promise.resolve().then(() => serveStatic(req, res, pathname));
 
@@ -583,7 +654,7 @@ function createApp(options) {
     await store.purgeExpiredSessions();
     await sweep(); // önceki çalışmadan kalan yarım tur bahislerini iade et
     const hb = setInterval(() => {
-      if (online.hasStakes()) store.beat().catch((e) => console.error('Sinyal hatası:', e.message));
+      if (online.hasStakes() || pool.hasStakes()) store.beat().catch((e) => console.error('Sinyal hatası:', e.message));
     }, opts.heartbeatMs || HEARTBEAT_MS);
     if (hb.unref) hb.unref();
     timers.push(hb);
@@ -595,6 +666,7 @@ function createApp(options) {
     timers.forEach((t) => clearTimeout(t) || clearInterval(t));
     timers = [];
     online.shutdown();
+    pool.shutdown();
     if (server.closeAllConnections) server.closeAllConnections();
     return origClose(cb);
   };
@@ -603,6 +675,7 @@ function createApp(options) {
   server.shutdown = async () => {
     try {
       online.shutdown();
+      pool.shutdown();
       await server.ready.catch(() => {});
       await store.refundOwn();
     } catch (e) {
