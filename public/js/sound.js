@@ -99,6 +99,9 @@
       tone(c, 1175, t + 0.12, 0.2, 'sine', 0.2);
     },
     chat: (c, t) => tone(c, 720, t, 0.09, 'sine', 0.12),
+    ball: (c, t) => { tone(c, 1900, t, 0.05, 'triangle', 0.16, 1200); noise(c, t, 0.04, 0.3, 3000, 4500, 1, 0.003); },
+    rail: (c, t) => tone(c, 160, t, 0.09, 'sine', 0.16, 90),
+    pocket: (c, t) => { tone(c, 220, t, 0.18, 'sine', 0.2, 110); noise(c, t + 0.05, 0.12, 0.2, 800, 400, 1, 0.01); },
   };
 
   window.BJSound = {

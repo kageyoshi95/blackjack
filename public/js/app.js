@@ -228,6 +228,7 @@
     if (state.user) {
       $('hdr-name').textContent = state.user.name;
       $('hdr-admin').classList.toggle('hidden', !state.user.admin);
+      $('admin-grant').classList.toggle('hidden', !state.user.admin);
       document.body.classList.toggle('is-admin', !!state.user.admin);
       $('hdr-chips').textContent = displayChips();
       const locked = isLocked();
@@ -1044,6 +1045,18 @@
       showView('login');
     });
 
+    $('admin-grant').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      try {
+        const r = await Api.adminGrant($('grant-name').value, Number($('grant-amount').value));
+        state.user = r.user;
+        $('hdr-chips').textContent = r.user.chips;
+        toast(r.name + ' hesabına eklendi. Yeni bakiye: ' + r.chips.toLocaleString('tr-TR'));
+        $('grant-amount').value = '';
+      } catch (e) {
+        toast(e.message);
+      }
+    });
     $('mode-online').addEventListener('click', () => showView('lobby'));
     $('mode-roulette').addEventListener('click', () => joinTable('r1'));
     $('mode-slots').addEventListener('click', () => {

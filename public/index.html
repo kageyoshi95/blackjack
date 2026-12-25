@@ -58,6 +58,12 @@
       <h1 id="home-title">Oyun modu seç</h1>
       <button class="btn daily hidden" id="btn-daily" type="button"></button>
       <button class="btn daily hidden" id="btn-refill-home" type="button"></button>
+      <form class="admin-grant hidden" id="admin-grant">
+        <strong>Admin: jeton ekle</strong>
+        <input id="grant-name" type="text" maxlength="40" placeholder="Kullanıcı adı (boşsa kendin)" autocomplete="off">
+        <input id="grant-amount" type="number" min="1" max="1000000000" step="1" placeholder="Tutar" required>
+        <button class="btn small" type="submit">Ekle</button>
+      </form>
       <div class="mode-grid">
         <button class="mode-card" id="mode-bot" type="button">
           <span class="mode-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="10" width="20" height="15" rx="4"/><path d="M16 10V5M13 5h6"/><circle cx="12" cy="17" r="1.6"/><circle cx="20" cy="17" r="1.6"/><path d="M12 21.5h8"/></svg></span>

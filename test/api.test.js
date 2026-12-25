@@ -780,3 +780,22 @@ test('slot: 5 makaralı makine çevirir, makineye özgü bahis ister, bilinmeyen
     assert.strictEqual(r.json.payout, 600); // 3 limon = 6x
     assert.strictEqual(r.json.user.chips, 1000 - 100 + 600);
   }));
+
+test('admin: jeton ekleme yalnız adminde çalışır, tutar denetlenir', () =>
+  withAdminServer(async (base) => {
+    const a = client(base);
+    await a.req('POST', '/api/login', { username: 'patron', password: 'gizli1234' });
+    const u = client(base);
+    await register(u, 'Normal');
+    assert.strictEqual((await u.req('POST', '/api/admin/grant', { name: 'Normal', amount: 100 })).status, 403);
+    const before = (await a.req('GET', '/api/me')).json.user.chips;
+    const r = await a.req('POST', '/api/admin/grant', { amount: 5000 });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.json.user.chips, before + 5000, 'ad boşsa kendine ekler');
+    const r2 = await a.req('POST', '/api/admin/grant', { name: 'Normal', amount: 2500 });
+    assert.strictEqual(r2.status, 200);
+    assert.strictEqual((await u.req('GET', '/api/me')).json.user.chips, r2.json.chips);
+    assert.strictEqual((await a.req('POST', '/api/admin/grant', { name: 'Normal', amount: -5 })).status, 400);
+    assert.strictEqual((await a.req('POST', '/api/admin/grant', { name: 'Normal', amount: 'x' })).status, 400);
+    assert.strictEqual((await a.req('POST', '/api/admin/grant', { name: 'yokboyle', amount: 5 })).status, 404);
+  }));
