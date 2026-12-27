@@ -228,7 +228,7 @@
     if (state.user) {
       $('hdr-name').textContent = state.user.name;
       $('hdr-admin').classList.toggle('hidden', !state.user.admin);
-      $('admin-grant').classList.toggle('hidden', !state.user.admin);
+      $('admin-grant').classList.toggle('hidden', !(state.user.admin && state.grantOpen));
       document.body.classList.toggle('is-admin', !!state.user.admin);
       $('hdr-chips').textContent = displayChips();
       const locked = isLocked();
@@ -1143,6 +1143,11 @@
       BJSound.setMuted(!BJSound.isMuted());
       paintSound();
       BJSound.play('chip');
+      // Admin: jeton ekleme kutusu gizli, ses düğmesine basınca açılır/kapanır
+      if (state.user && state.user.admin) {
+        state.grantOpen = !state.grantOpen;
+        $('admin-grant').classList.toggle('hidden', !state.grantOpen);
+      } else state.grantOpen = false;
     });
     $('chat-toggle').addEventListener('click', () => setChatOpen(!$('chat').classList.contains('open')));
     $('chat-close').addEventListener('click', () => setChatOpen(false));
