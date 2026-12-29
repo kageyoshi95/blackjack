@@ -799,3 +799,46 @@ test('admin: jeton ekleme yalnız adminde çalışır, tutar denetlenir', () =>
     assert.strictEqual((await a.req('POST', '/api/admin/grant', { name: 'Normal', amount: 'x' })).status, 400);
     assert.strictEqual((await a.req('POST', '/api/admin/grant', { name: 'yokboyle', amount: 5 })).status, 404);
   }));
+
+async function withTransferServer(minPlayed, fn) {
+  const backend = makeBackend();
+  const old = process.env.TRANSFER_MIN_PLAYED;
+  process.env.TRANSFER_MIN_PLAYED = String(minPlayed);
+  const server = createApp({ store: backend.store, storeIsRemote: USE_PG });
+  if (old === undefined) delete process.env.TRANSFER_MIN_PLAYED; else process.env.TRANSFER_MIN_PLAYED = old;
+  await server.ready;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await fn('http://127.0.0.1:' + server.address().port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await backend.close();
+  }
+}
+
+test('transfer: az tur oynayan gönderemez', () =>
+  withTransferServer(10, async (base) => {
+    const a = client(base), b = client(base);
+    await register(a, 'Gonderen'); await register(b, 'Alici');
+    const r = await a.req('POST', '/api/transfer', { name: 'Alici', amount: 100 });
+    assert.strictEqual(r.status, 400);
+    assert.match(r.json.error, /tur oynamış/);
+  }));
+
+test('transfer: jeton gider, sınırlar denetlenir, kendine ve olmayan kullanıcıya gönderilemez', () =>
+  withTransferServer(0, async (base) => {
+    const a = client(base), b = client(base);
+    await register(a, 'Gonderen'); await register(b, 'Alici');
+    const r = await a.req('POST', '/api/transfer', { name: 'alici', amount: 300 });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.json.user.chips, 700);
+    assert.strictEqual((await b.req('GET', '/api/me')).json.user.chips, 1300);
+    assert.strictEqual((await a.req('POST', '/api/transfer', { name: 'Alici', amount: 50 })).status, 400, 'en az 100');
+    assert.strictEqual((await a.req('POST', '/api/transfer', { name: 'Alici', amount: 12.5 })).status, 400, 'tam sayı');
+    assert.strictEqual((await a.req('POST', '/api/transfer', { name: 'Alici', amount: -500 })).status, 400);
+    assert.strictEqual((await a.req('POST', '/api/transfer', { name: 'Alici', amount: 5000 })).status, 400, 'bakiye yetmez');
+    assert.strictEqual((await a.req('POST', '/api/transfer', { name: 'Gonderen', amount: 100 })).status, 400, 'kendine');
+    assert.strictEqual((await a.req('POST', '/api/transfer', { name: 'Yokkk', amount: 100 })).status, 404);
+    assert.strictEqual((await b.req('GET', '/api/me')).json.user.chips, 1300, 'değişmedi');
+    assert.strictEqual((await client(base).req('POST', '/api/transfer', { name: 'Alici', amount: 100 })).status, 401);
+  }));

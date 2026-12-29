@@ -1045,6 +1045,18 @@
       showView('login');
     });
 
+    $('transfer-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      try {
+        const r = await Api.transfer($('tr-name').value, Number($('tr-amount').value));
+        state.user = r.user;
+        $('hdr-chips').textContent = r.user.chips;
+        toast(r.to + ' oyuncusuna gönderildi.');
+        $('tr-amount').value = '';
+      } catch (e) {
+        toast(e.message);
+      }
+    });
     $('admin-grant').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       try {

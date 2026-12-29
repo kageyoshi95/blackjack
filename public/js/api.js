@@ -66,6 +66,7 @@
     slotsInfo: () => call('GET', '/api/slots'),
     slotSpin: (machine, bet) => call('POST', '/api/slots/spin', { machine, bet }),
     adminMute: (name, off) => call('POST', '/api/admin/mute', { name, off: !!off }),
+    transfer: (name, amount) => call('POST', '/api/transfer', { name, amount }),
     adminGrant: (name, amount) => call('POST', '/api/admin/grant', { name, amount }),
     adminKick: (name) => call('POST', '/api/admin/kick', { name }),
     rouletteCommand: (body) => call('POST', '/api/online/roulette', body),

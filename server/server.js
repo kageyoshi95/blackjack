@@ -96,6 +96,9 @@ function createApp(options) {
     timing: opts.poolTiming,
     rng: opts.poolRng,
   });
+  const TRANSFER_MIN = 100;
+  const TRANSFER_MAX = 1000000;
+  const TRANSFER_MIN_PLAYED = Number(process.env.TRANSFER_MIN_PLAYED != null ? process.env.TRANSFER_MIN_PLAYED : 10);
   const slotBusy = new Set(); // aynı anda iki slot çevirmesi olmasın
   const busyElsewhere = (userId) => {
     if (online.tableOf(userId)) return 'Online masadayken bilardo oynayamazsın. Önce masadan ayrıl.';
@@ -350,6 +353,33 @@ function createApp(options) {
       const r = await online.kickByName(user.id, name, KICK_BAN_MS);
       if (!r) throw new HttpError(404, 'Bu kullanıcı şu an bir masada değil.');
       return { ok: true, name: r.name };
+    },
+
+    // Oyuncudan oyuncuya jeton gönderme. Çoklu hesapla jeton taşımayı zorlaştırmak için gönderenin en az
+    // TRANSFER_MIN_PLAYED tur oynamış olması gerekir (admin hariç).
+    'POST /api/transfer': async (ctx) => {
+      const user = await requireUser(ctx);
+      const name = typeof ctx.body.name === 'string' ? ctx.body.name.trim() : '';
+      const amount = Number(ctx.body.amount);
+      if (!name) throw new GameError('Kime göndereceğini yaz.');
+      if (!Number.isInteger(amount) || amount < TRANSFER_MIN || amount > TRANSFER_MAX) {
+        throw new GameError('Tutar ' + TRANSFER_MIN + ' ile ' + TRANSFER_MAX.toLocaleString('tr-TR') + ' arasında bir tam sayı olmalı.');
+      }
+      const busy = busyElsewhere(user.id);
+      if (busy || pool.inMatch(user.id)) throw new GameError('Oyundayken jeton gönderemezsin. Önce oyundan çık.');
+      if (!user.is_admin && (user.played || 0) < TRANSFER_MIN_PLAYED) {
+        throw new GameError('Jeton göndermek için en az ' + TRANSFER_MIN_PLAYED + ' tur oynamış olmalısın.');
+      }
+      const target = (await store.findUserByName(name.toLowerCase())) || (await store.findUserByName(name));
+      if (!target) throw new HttpError(404, 'Böyle bir kullanıcı yok.');
+      if (target.id === user.id) throw new GameError('Kendine jeton gönderemezsin.');
+      // Önce gönderenden düş (bakiye yetmezse işlem yapılmaz), sonra alıcıya ekle; alıcıya eklenemezse iade et
+      if (!(await store.addChips(user.id, -amount))) throw new GameError('Bakiyen yetersiz.');
+      if (!(await store.addChips(target.id, amount))) {
+        await store.addChips(user.id, amount);
+        throw new GameError('Gönderilemedi, jetonun iade edildi.');
+      }
+      return { ok: true, to: target.display_name, user: publicUser(await store.findUserById(user.id)) };
     },
 
     // Admin: bir oyuncuya (ya da kendine) jeton ekler. Tutar 1 .. 1.000.000.000
